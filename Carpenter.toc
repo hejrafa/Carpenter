@@ -44,6 +44,7 @@ Modules\RPMacros.lua
 Modules\FishBobber.lua
 Modules\PvPRoll.lua
 Settings\ConfigSidebar.lua
+Settings\ConfigScrollBar.lua
 Settings\ConfigOptions.lua
 Settings\Config.lua
 Core\SpellData.lua

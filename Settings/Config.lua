@@ -176,6 +176,7 @@ local LighterCream = "|cffffff99"
 local LightGrey = "|cffaaaaaa"
 
 local ConfigSidebar = ns and ns.Private and ns.Private.ConfigSidebar or {}
+local ConfigScrollBar = ns and ns.Private and ns.Private.ConfigScrollBar or {}
 local ConfigOptions = ns and ns.Private and ns.Private.ConfigOptions or {}
 local EditModeLayout = ns and ns.Private and ns.Private.EditModeLayout or {}
 local RPMacros = ns and ns.Private and ns.Private.RPMacros or {}
@@ -239,23 +240,18 @@ scrollFrame:SetScript("OnSizeChanged", function(self)
 end)
 
 -- =========================
--- Vertical Divider
+-- Scroll Bar
 -- =========================
-local vLineTop = frame:CreateTexture(nil, "ARTWORK")
-vLineTop:SetWidth(1)
-vLineTop:SetPoint("TOP", scrollFrame, "TOP", 0, 0)
-vLineTop:SetPoint("BOTTOM", scrollFrame, "CENTER", 0, 0)
-vLineTop:SetPoint("LEFT", scrollFrame, "RIGHT", 7, 0)
-vLineTop:SetTexture("Interface\\BUTTONS\\WHITE8X8")
-vLineTop:SetGradient("VERTICAL", CreateColor(1, 1, 1, 0.1), CreateColor(1, 1, 1, 0))
-
-local vLineBot = frame:CreateTexture(nil, "ARTWORK")
-vLineBot:SetWidth(1)
-vLineBot:SetPoint("TOP", scrollFrame, "CENTER", 0, 0)
-vLineBot:SetPoint("BOTTOM", scrollFrame, "BOTTOM", 0, 0)
-vLineBot:SetPoint("LEFT", scrollFrame, "RIGHT", 7, 0)
-vLineBot:SetTexture("Interface\\BUTTONS\\WHITE8X8")
-vLineBot:SetGradient("VERTICAL", CreateColor(1, 1, 1, 0), CreateColor(1, 1, 1, 0.1))
+-- Between the list and the sidebar, as tall as the sidebar. Its track is the
+-- line that divides them.
+if ConfigScrollBar.Create then
+    ConfigScrollBar.Create({
+        Parent = frame,
+        ScrollFrame = scrollFrame,
+        Offset = 7.5,
+        Inset = 10,
+    })
+end
 
 -- =========================
 -- UI Component Helpers
