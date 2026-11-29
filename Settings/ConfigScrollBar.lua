@@ -1,15 +1,17 @@
 --[[ Carpenter - Config scroll bar ]]
 -- The slim scroll bar between the settings list and the sidebar. Its track
 -- is the line that divides them, brightest in the middle and fading at the
--- ends, and a thumb rides it whenever the list is taller than the window. Drag the thumb, or press anywhere on the bar to
--- bring the thumb there and keep dragging. The mouse wheel works over it too.
-local _, ns = ...
+-- ends, and a thumb with round ends rides it whenever the list is taller
+-- than the window. Drag the thumb, or press anywhere on the bar to bring the
+-- thumb there and keep dragging. The mouse wheel works over it too.
+local addonName, ns = ...
 ns.Private = ns.Private or {}
 
 local ScrollBar = ns.Private.ConfigScrollBar or {}
 ns.Private.ConfigScrollBar = ScrollBar
 
 local WHITE = "Interface\\BUTTONS\\WHITE8X8"
+local CIRCLE = "Interface\\AddOns\\" .. (addonName or "Carpenter") .. "\\Art\\Shapes\\Circle"
 local HIT_WIDTH = 9
 local THUMB_WIDTH = 3
 local MIN_THUMB_HEIGHT = 24
@@ -75,10 +77,36 @@ function ScrollBar.Create(context)
     trackBottom:SetTexture(WHITE)
     trackBottom:SetGradient("VERTICAL", CreateColor(1, 1, 1, 0), CreateColor(1, 1, 1, TRACK_ALPHA))
 
-    local thumb = bar:CreateTexture(nil, "OVERLAY")
-    thumb:SetTexture(WHITE)
+    -- The thumb: a plain middle between the top and bottom halves of a
+    -- circle as wide as the thumb, which round its ends off.
+    local thumb = CreateFrame("Frame", nil, bar)
     thumb:SetWidth(THUMB_WIDTH)
     thumb:Hide()
+
+    local function ThumbPiece(texture, top, bottom)
+        local piece = thumb:CreateTexture(nil, "OVERLAY")
+        piece:SetTexture(texture)
+        if top then piece:SetTexCoord(0, 1, top, bottom) end
+        -- Off the pixel grid, the ends keep their shape at any UI scale and
+        -- meet the middle without a gap.
+        if piece.SetSnapToPixelGrid then piece:SetSnapToPixelGrid(false) end
+        if piece.SetTexelSnappingBias then piece:SetTexelSnappingBias(0) end
+        return piece
+    end
+
+    local topCap = ThumbPiece(CIRCLE, 0, 0.5)
+    topCap:SetPoint("TOPLEFT", thumb, "TOPLEFT", 0, 0)
+    topCap:SetPoint("TOPRIGHT", thumb, "TOPRIGHT", 0, 0)
+    topCap:SetHeight(THUMB_WIDTH / 2)
+
+    local bottomCap = ThumbPiece(CIRCLE, 0.5, 1)
+    bottomCap:SetPoint("BOTTOMLEFT", thumb, "BOTTOMLEFT", 0, 0)
+    bottomCap:SetPoint("BOTTOMRIGHT", thumb, "BOTTOMRIGHT", 0, 0)
+    bottomCap:SetHeight(THUMB_WIDTH / 2)
+
+    local middle = ThumbPiece(WHITE)
+    middle:SetPoint("TOPLEFT", topCap, "BOTTOMLEFT", 0, 0)
+    middle:SetPoint("BOTTOMRIGHT", bottomCap, "TOPRIGHT", 0, 0)
 
     local dragging = false
     local grab = 0
@@ -90,7 +118,7 @@ function ScrollBar.Create(context)
         elseif bar:IsMouseOver() then
             alpha = THUMB_HOVER_ALPHA
         end
-        thumb:SetVertexColor(1, 1, 1, alpha)
+        thumb:SetAlpha(alpha)
     end
 
     -- The thumb as things stand: height, offset, track height and range.

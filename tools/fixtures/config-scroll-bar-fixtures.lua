@@ -28,6 +28,9 @@ local function AddTextures(frame)
         function texture:SetTexture(path) self.texture = path end
         function texture:SetGradient(orientation, from, to) self.gradient = { orientation, from, to } end
         function texture:SetVertexColor(r, g, b, a) self.color = { r, g, b, a } end
+        function texture:SetTexCoord(left, right, top, bottom) self.texCoord = { left, right, top, bottom } end
+        function texture:SetSnapToPixelGrid(snap) self.snap = snap end
+        function texture:SetTexelSnappingBias(bias) self.texelBias = bias end
         self.textures[#self.textures + 1] = texture
         return texture
     end
@@ -83,10 +86,7 @@ near(topLeft[5], -10, "the bar starts 10 below the list's top")
 near(bottomLeft[5], 10, "the bar ends 10 above the list's bottom")
 
 -- The track is the divider line: one wide, brightest in the middle.
-local tracks = {}
-for _, texture in ipairs(bar.textures) do
-    if texture ~= thumb then tracks[#tracks + 1] = texture end
-end
+local tracks = bar.textures
 H.assertEqual(#tracks, 2, "the track is two halves of a line")
 for _, track in ipairs(tracks) do
     H.assertEqual(track:GetWidth(), 1, "the track is a one-wide line")
@@ -96,6 +96,38 @@ H.assertEqual(tracks[1].gradient[2].a, 0.1, "the top half is brightest at the mi
 H.assertEqual(tracks[1].gradient[3].a, 0, "the top half fades out at the top")
 H.assertEqual(tracks[2].gradient[2].a, 0, "the bottom half fades out at the bottom")
 H.assertEqual(tracks[2].gradient[3].a, 0.1, "the bottom half is brightest at the middle")
+
+-- The thumb's ends are the halves of a circle as wide as the thumb, with a
+-- plain middle between them, all off the pixel grid so they meet cleanly.
+H.assertEqual(thumb.parent, bar, "the thumb rides the bar")
+H.assertTrue(not thumb.mouseEnabled, "the thumb leaves the clicks to the bar")
+local topCap, bottomCap, middle = thumb.textures[1], thumb.textures[2], thumb.textures[3]
+H.assertEqual(#thumb.textures, 3, "the thumb is two round ends and a middle")
+local CIRCLE = "Interface\\AddOns\\Carpenter\\Art\\Shapes\\Circle"
+H.assertEqual(topCap.texture, CIRCLE, "the top end is round")
+H.assertEqual(bottomCap.texture, CIRCLE, "the bottom end is round")
+H.assertEqual(middle.texture, "Interface\\BUTTONS\\WHITE8X8", "the middle is plain")
+H.assertEqual(table.concat(topCap.texCoord, ","), "0,1,0,0.5", "the top end is the circle's top half")
+H.assertEqual(table.concat(bottomCap.texCoord, ","), "0,1,0.5,1", "the bottom end is the circle's bottom half")
+H.assertEqual(middle.texCoord, nil, "the middle isn't cut")
+H.assertEqual(topCap:GetHeight(), 1.5, "a round end is half as tall as the thumb is wide")
+H.assertEqual(bottomCap:GetHeight(), 1.5, "a round end is half as tall as the thumb is wide")
+H.assertEqual(topCap.points[1][1], "TOPLEFT", "the top end sits at the thumb's top")
+H.assertEqual(bottomCap.points[1][1], "BOTTOMLEFT", "the bottom end sits at the thumb's bottom")
+H.assertEqual(middle.points[1][2], topCap, "the middle starts where the top end stops")
+H.assertEqual(middle.points[2][2], bottomCap, "the middle stops where the bottom end starts")
+for _, piece in ipairs(thumb.textures) do
+    H.assertEqual(piece.snap, false, "the thumb's pieces aren't snapped to pixels")
+    H.assertEqual(piece.texelBias, 0, "the thumb's pieces aren't snapped to texels")
+end
+local circle = assert(io.open(repo .. "/Art/Shapes/Circle.tga", "rb"))
+local header = circle:read(18)
+circle:close()
+H.assertTrue(header and #header == 18, "the circle texture ships with the addon")
+H.assertEqual(header:byte(3), 2, "the circle is an uncompressed TGA")
+H.assertEqual(header:byte(13) + header:byte(14) * 256, 32, "the circle is 32 wide")
+H.assertEqual(header:byte(15) + header:byte(16) * 256, 32, "the circle is 32 tall")
+H.assertEqual(header:byte(17), 32, "the circle has an alpha channel")
 
 -- The game sizes the bar from its anchors: 380 tall, its top at 390.
 bar.height, bar.bottom = 380, 10
@@ -113,7 +145,7 @@ local travel = 380 - thumbHeight
 near(thumb:GetHeight(), thumbHeight, "the thumb shows how much of the list fits")
 near(ThumbOffset(), 0, "at the top, the thumb is at the top")
 H.assertEqual(thumb:GetWidth(), 3, "the thumb is slim")
-H.assertEqual(thumb.color[4], 0.25, "the thumb is faint at rest")
+H.assertEqual(thumb.alpha, 0.25, "the thumb is faint at rest")
 
 scrollFrame:SetVerticalScroll(250)
 near(ThumbOffset(), travel / 2, "halfway down the list, the thumb is halfway down")
@@ -125,10 +157,10 @@ H.assertEqual(scrollFrame.scroll, 225, "and back up")
 
 bar.mouseOver = true
 bar.scripts.OnEnter(bar)
-H.assertEqual(thumb.color[4], 0.45, "the thumb brightens under the mouse")
+H.assertEqual(thumb.alpha, 0.45, "the thumb brightens under the mouse")
 bar.mouseOver = false
 bar.scripts.OnLeave(bar)
-H.assertEqual(thumb.color[4], 0.25, "and dims again")
+H.assertEqual(thumb.alpha, 0.25, "and dims again")
 
 -- Grab the thumb 10 below its top and drag.
 scrollFrame:SetVerticalScroll(0)
@@ -137,7 +169,7 @@ H.setCursor(0, BAR_TOP - 10)
 bar.scripts.OnMouseDown(bar, "LeftButton")
 H.assertEqual(scrollFrame.scroll, 0, "grabbing the thumb doesn't move it")
 H.assertTrue(bar.scripts.OnUpdate, "the drag follows the cursor")
-H.assertEqual(thumb.color[4], 0.6, "the thumb is brightest while dragged")
+H.assertEqual(thumb.alpha, 0.6, "the thumb is brightest while dragged")
 
 H.setCursor(0, BAR_TOP - 10 - travel / 2)
 bar.scripts.OnUpdate(bar, 0.01)
@@ -154,7 +186,7 @@ near(scrollFrame.scroll, 0, "dragging past the top stops at the start")
 bar.scripts.OnMouseUp(bar, "LeftButton")
 leftButtonDown = false
 H.assertEqual(bar.scripts.OnUpdate, nil, "letting go ends the drag")
-H.assertEqual(thumb.color[4], 0.25, "the thumb dims after the drag")
+H.assertEqual(thumb.alpha, 0.25, "the thumb dims after the drag")
 
 -- Pressing the track brings the thumb's middle to the cursor.
 leftButtonDown = true
