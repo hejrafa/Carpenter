@@ -1,9 +1,11 @@
 --[[ Carpenter - Config scroll bar ]]
 -- The slim scroll bar between the settings list and the sidebar. Its track
 -- is the line that divides them, brightest in the middle and fading at the
--- ends, and a thumb with round ends rides it whenever the list is taller
--- than the window. Drag the thumb, or press anywhere on the bar to bring the
--- thumb there and keep dragging. The mouse wheel works over it too.
+-- ends. Whenever the list is taller than the window, a thumb with round ends
+-- rides it between two tiny arrows. Drag the thumb, press anywhere on the bar
+-- to bring the thumb there and keep dragging, or press an arrow to step and
+-- hold it to keep going. The mouse wheel works over it too. Under the mouse,
+-- the thumb and arrows grow a little.
 local addonName, ns = ...
 ns.Private = ns.Private or {}
 
@@ -11,21 +13,41 @@ local ScrollBar = ns.Private.ConfigScrollBar or {}
 ns.Private.ConfigScrollBar = ScrollBar
 
 local WHITE = "Interface\\BUTTONS\\WHITE8X8"
-local CIRCLE = "Interface\\AddOns\\" .. (addonName or "Carpenter") .. "\\Art\\Shapes\\Circle"
+local SHAPES = "Interface\\AddOns\\" .. (addonName or "Carpenter") .. "\\Art\\Shapes\\"
+local CIRCLE = SHAPES .. "Circle"
+local ARROW = SHAPES .. "Arrow" -- points up, twice as wide as tall
+
 local HIT_WIDTH = 9
-local THUMB_WIDTH = 3
+local THUMB_WIDTH, THUMB_HOVER_WIDTH = 3, 5
+local ARROW_WIDTH, ARROW_HOVER_WIDTH = 6, 8
+local ARROW_SPACE = 8 -- room at each end of the bar for its arrow
 local MIN_THUMB_HEIGHT = 24
+local GROW_TIME = 0.1
+local STEP_REPEAT_DELAY = 0.35
+local STEP_REPEAT_INTERVAL = 0.05
 local TRACK_ALPHA = 0.1
-local THUMB_ALPHA = 0.25
-local THUMB_HOVER_ALPHA = 0.45
-local THUMB_DRAG_ALPHA = 0.6
+local REST_ALPHA = 0.25
+local HOVER_ALPHA = 0.45
+local ACTIVE_ALPHA = 0.6
 
 ScrollBar.MinThumbHeight = MIN_THUMB_HEIGHT
+ScrollBar.ArrowSpace = ARROW_SPACE
+ScrollBar.ThumbWidth, ScrollBar.ThumbHoverWidth = THUMB_WIDTH, THUMB_HOVER_WIDTH
+ScrollBar.ArrowWidth, ScrollBar.ArrowHoverWidth = ARROW_WIDTH, ARROW_HOVER_WIDTH
+ScrollBar.GrowTime = GROW_TIME
+ScrollBar.StepRepeatDelay, ScrollBar.StepRepeatInterval = STEP_REPEAT_DELAY, STEP_REPEAT_INTERVAL
 
 local function Clamp(value, minValue, maxValue)
     if value < minValue then return minValue end
     if value > maxValue then return maxValue end
     return value
+end
+
+-- Off the pixel grid, small shapes keep their form at any UI scale, and
+-- pieces that meet do so without a gap.
+local function Unsnap(texture)
+    if texture.SetSnapToPixelGrid then texture:SetSnapToPixelGrid(false) end
+    if texture.SetTexelSnappingBias then texture:SetTexelSnappingBias(0) end
 end
 
 -- The thumb's height and how far below the track's top it sits, or nil when
@@ -47,7 +69,7 @@ end
 
 -- context.Parent holds the bar, context.ScrollFrame is the list it scrolls,
 -- and context.Offset is where the bar's middle sits right of the list.
--- context.Inset keeps the track clear of the header line and the frame's foot.
+-- context.Inset keeps the bar clear of the header line and the frame's foot.
 function ScrollBar.Create(context)
     context = context or {}
     local parent = context.Parent
@@ -87,10 +109,7 @@ function ScrollBar.Create(context)
         local piece = thumb:CreateTexture(nil, "OVERLAY")
         piece:SetTexture(texture)
         if top then piece:SetTexCoord(0, 1, top, bottom) end
-        -- Off the pixel grid, the ends keep their shape at any UI scale and
-        -- meet the middle without a gap.
-        if piece.SetSnapToPixelGrid then piece:SetSnapToPixelGrid(false) end
-        if piece.SetTexelSnappingBias then piece:SetTexelSnappingBias(0) end
+        Unsnap(piece)
         return piece
     end
 
@@ -110,21 +129,78 @@ function ScrollBar.Create(context)
 
     local dragging = false
     local grab = 0
+    local pressedArrow
+    local arrows = {}
 
-    local function UpdateAlpha()
-        local alpha = THUMB_ALPHA
-        if dragging then
-            alpha = THUMB_DRAG_ALPHA
-        elseif bar:IsMouseOver() then
-            alpha = THUMB_HOVER_ALPHA
+    -- =========================
+    -- Hover growth
+    -- =========================
+    -- growth runs from 0 (at rest) to 1 (under the mouse) over GROW_TIME.
+    local growth, growTarget = 0, 0
+    local grower = CreateFrame("Frame", nil, bar)
+
+    local function ApplyGrowth()
+        local thumbWidth = THUMB_WIDTH + (THUMB_HOVER_WIDTH - THUMB_WIDTH) * growth
+        thumb:SetWidth(thumbWidth)
+        topCap:SetHeight(thumbWidth / 2)
+        bottomCap:SetHeight(thumbWidth / 2)
+        local arrowWidth = ARROW_WIDTH + (ARROW_HOVER_WIDTH - ARROW_WIDTH) * growth
+        for _, arrow in ipairs(arrows) do
+            arrow.icon:SetSize(arrowWidth, arrowWidth / 2)
         end
-        thumb:SetAlpha(alpha)
     end
 
-    -- The thumb as things stand: height, offset, track height and range.
+    local function Grow(_, elapsed)
+        local step = (elapsed or 0) / GROW_TIME
+        if growth < growTarget then
+            growth = math.min(growTarget, growth + step)
+        else
+            growth = math.max(growTarget, growth - step)
+        end
+        ApplyGrowth()
+        if growth == growTarget then grower:SetScript("OnUpdate", nil) end
+    end
+
+    local function SetGrowTarget(target)
+        growTarget = target
+        if growth == growTarget then return end
+        if bar:IsVisible() then
+            grower:SetScript("OnUpdate", Grow)
+        else
+            growth = growTarget
+            ApplyGrowth()
+        end
+    end
+
+    local function UpdateLook()
+        local hovered = bar:IsMouseOver()
+        local thumbAlpha = REST_ALPHA
+        if dragging then
+            thumbAlpha = ACTIVE_ALPHA
+        elseif hovered or pressedArrow then
+            thumbAlpha = HOVER_ALPHA
+        end
+        thumb:SetAlpha(thumbAlpha)
+        for _, arrow in ipairs(arrows) do
+            local arrowAlpha = REST_ALPHA
+            if pressedArrow == arrow or (arrow:IsShown() and arrow:IsMouseOver()) then
+                arrowAlpha = ACTIVE_ALPHA
+            elseif hovered or dragging then
+                arrowAlpha = HOVER_ALPHA
+            end
+            arrow:SetAlpha(arrowAlpha)
+        end
+        SetGrowTarget((hovered or dragging or pressedArrow) and 1 or 0)
+    end
+
+    -- =========================
+    -- Thumb
+    -- =========================
+    -- The thumb travels between the arrows. Returns its height and offset
+    -- below the travel's top, the travel's height and the scroll range.
     local function Measure(rangeOverride)
         local range = rangeOverride or scrollFrame:GetVerticalScrollRange() or 0
-        local trackHeight = bar:GetHeight() or 0
+        local trackHeight = (bar:GetHeight() or 0) - 2 * ARROW_SPACE
         local height, thumbOffset = ScrollBar.GetThumb(trackHeight, scrollFrame:GetHeight(), range,
             scrollFrame:GetVerticalScroll())
         return height, thumbOffset, trackHeight, range
@@ -134,29 +210,31 @@ function ScrollBar.Create(context)
         local height, thumbOffset = Measure(rangeOverride)
         if not height then
             thumb:Hide()
+            for _, arrow in ipairs(arrows) do arrow:Hide() end
             return
         end
         thumb:SetHeight(height)
         thumb:ClearAllPoints()
-        thumb:SetPoint("TOP", bar, "TOP", 0, -thumbOffset)
-        UpdateAlpha()
+        thumb:SetPoint("TOP", bar, "TOP", 0, -(ARROW_SPACE + thumbOffset))
         thumb:Show()
+        for _, arrow in ipairs(arrows) do arrow:Show() end
+        UpdateLook()
     end
 
-    -- How far below the bar's top the cursor is, in the bar's units.
+    -- How far below the travel's top the cursor is, in the bar's units.
     local function CursorOffset()
         local _, y = GetCursorPosition()
         local scale = bar:GetEffectiveScale()
         local top = bar:GetTop()
         if not y or not scale or scale <= 0 or not top then return nil end
-        return top - y / scale
+        return top - y / scale - ARROW_SPACE
     end
 
     local function StopDrag()
         if not dragging then return end
         dragging = false
         bar:SetScript("OnUpdate", nil)
-        UpdateAlpha()
+        UpdateLook()
     end
 
     local function Drag()
@@ -168,6 +246,11 @@ function ScrollBar.Create(context)
         local height, _, trackHeight, range = Measure()
         if not cursor or not height then return end
         scrollFrame:SetVerticalScroll(ScrollBar.GetScroll(trackHeight, height, range, cursor - grab))
+    end
+
+    local function Wheel(_, delta)
+        local wheel = scrollFrame:GetScript("OnMouseWheel")
+        if wheel then wheel(scrollFrame, delta) end
     end
 
     bar:SetScript("OnMouseDown", function(_, button)
@@ -183,20 +266,88 @@ function ScrollBar.Create(context)
             grab = height / 2
         end
         dragging = true
-        UpdateAlpha()
+        UpdateLook()
         bar:SetScript("OnUpdate", Drag)
         Drag()
     end)
     bar:SetScript("OnMouseUp", StopDrag)
-    bar:SetScript("OnHide", StopDrag)
-    bar:SetScript("OnEnter", UpdateAlpha)
-    bar:SetScript("OnLeave", UpdateAlpha)
-    bar:SetScript("OnMouseWheel", function(_, delta)
-        local wheel = scrollFrame:GetScript("OnMouseWheel")
-        if wheel then wheel(scrollFrame, delta) end
-    end)
+    bar:SetScript("OnEnter", UpdateLook)
+    bar:SetScript("OnLeave", UpdateLook)
+    bar:SetScript("OnMouseWheel", Wheel)
     bar:SetScript("OnShow", function() Update() end)
     bar:SetScript("OnSizeChanged", function() Update() end)
+
+    -- =========================
+    -- Arrows
+    -- =========================
+    -- direction 1 is the top arrow, which scrolls up one wheel step; -1 the
+    -- bottom one. Held down, it steps again after a moment and keeps going.
+    local function CreateArrow(direction)
+        local edge = direction > 0 and "TOP" or "BOTTOM"
+        local arrow = CreateFrame("Frame", nil, bar)
+        arrow:SetSize(HIT_WIDTH, ARROW_SPACE)
+        arrow:SetPoint(edge, bar, edge, 0, 0)
+        arrow:EnableMouse(true)
+        if arrow.EnableMouseWheel then arrow:EnableMouseWheel(true) end
+        arrow:Hide()
+
+        local icon = arrow:CreateTexture(nil, "OVERLAY")
+        icon:SetTexture(ARROW)
+        if direction < 0 then icon:SetTexCoord(0, 1, 1, 0) end
+        icon:SetPoint("CENTER", arrow, "CENTER", 0, 0)
+        icon:SetSize(ARROW_WIDTH, ARROW_WIDTH / 2)
+        Unsnap(icon)
+        arrow.icon = icon
+
+        local untilNextStep = 0
+
+        local function StopStepping()
+            if pressedArrow ~= arrow then return end
+            pressedArrow = nil
+            arrow:SetScript("OnUpdate", nil)
+            UpdateLook()
+        end
+
+        local function KeepStepping(_, elapsed)
+            if not IsMouseButtonDown("LeftButton") then
+                StopStepping()
+                return
+            end
+            untilNextStep = untilNextStep - (elapsed or 0)
+            if untilNextStep <= 0 then
+                Wheel(nil, direction)
+                untilNextStep = STEP_REPEAT_INTERVAL
+            end
+        end
+
+        arrow:SetScript("OnMouseDown", function(_, button)
+            if button ~= "LeftButton" then return end
+            pressedArrow = arrow
+            Wheel(nil, direction)
+            untilNextStep = STEP_REPEAT_DELAY
+            arrow:SetScript("OnUpdate", KeepStepping)
+            UpdateLook()
+        end)
+        arrow:SetScript("OnMouseUp", StopStepping)
+        arrow:SetScript("OnHide", StopStepping)
+        arrow:SetScript("OnEnter", UpdateLook)
+        arrow:SetScript("OnLeave", UpdateLook)
+        arrow:SetScript("OnMouseWheel", Wheel)
+
+        arrows[#arrows + 1] = arrow
+        return arrow
+    end
+
+    local upArrow = CreateArrow(1)
+    local downArrow = CreateArrow(-1)
+
+    -- Closing the settings ends any drag or press and puts the bar at rest.
+    bar:SetScript("OnHide", function()
+        StopDrag()
+        growth, growTarget = 0, 0
+        grower:SetScript("OnUpdate", nil)
+        ApplyGrowth()
+    end)
 
     scrollFrame:HookScript("OnVerticalScroll", function() Update() end)
     scrollFrame:HookScript("OnScrollRangeChanged", function(_, _, yRange) Update(yRange) end)
@@ -207,6 +358,8 @@ function ScrollBar.Create(context)
     return {
         Frame = bar,
         Thumb = thumb,
+        UpArrow = upArrow,
+        DownArrow = downArrow,
         Update = Update,
     }
 end
