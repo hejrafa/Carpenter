@@ -24,6 +24,7 @@ local RETAIL_SETTINGS_IMAGES = {
 local FOREVER_SETTINGS_IMAGES = {
     ["actioncam.png"] = true,
     ["buffarrow.png"] = true,
+    ["carrot.png"] = true,
     ["chatbuttons.png"] = true,
     ["chatcleaner.png"] = true,
     ["classhealthbar.png"] = true,
