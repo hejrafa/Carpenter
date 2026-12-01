@@ -23,6 +23,11 @@ end
 -- =========================
 local createdFrames = {}
 
+local function Center(self)
+    if not self.left or not self.width then return nil end
+    return self.left + self.width / 2, (self.bottom or 0) + (self.height or 0) / 2
+end
+
 local function Texture(owner)
     local texture = { points = {}, shown = true, owner = owner, masks = {} }
     function texture:SetTexture(file) self.file = file; self.atlas = nil end
@@ -68,6 +73,7 @@ CreateFrame = function(frameType, frameName, parent, template)
         return Texture(self)
     end
     function frame:SetClampedToScreen(clamped) self.clamped = clamped end
+    frame.GetCenter = Center
     function frame:RegisterForDrag(...) self.drags = { ... } end
     function frame:SetMovable(movable) self.movable = movable end
     function frame:StartMoving()
@@ -98,6 +104,8 @@ end
 -- Game state
 -- =========================
 local UIParentFrame = H.installUIParent(1920, 1080)
+H.installCursor()
+UIParentFrame.GetCenter = Center
 UIParentFrame.scale = 0.8
 H.installHooks()
 H.installTimers("immediate")
@@ -182,12 +190,15 @@ function UnitIsDeadOrGhost() return dead end
 function UnitLevel() return 20 end
 function IsLoggedIn() return true end
 function HandleModifiedItemClick() return false end
-local altDown = false
-function IsAltKeyDown() return altDown end
+local shiftDown = false
+function IsShiftKeyDown() return shiftDown end
 CarpenterDB = {}
 
 local tooltip = { shown = false }
 function tooltip:SetOwner(owner, anchor) self.owner, self.anchor = owner, anchor end
+function tooltip:ClearAllPoints() self.points = {} end
+function tooltip:SetPoint(...) self.points[#self.points + 1] = { ... } end
+function tooltip:GetEffectiveScale() return 0.8 end
 function tooltip:SetBagItem(bag, slot) self.bag, self.slot = bag, slot end
 function tooltip:Show() self.shown = true end
 function tooltip:Hide() self.shown = false end
@@ -300,11 +311,22 @@ expect(Drawer.SlotForButton(ownMacroButton), 14, "a macro of the player's own")
 -- =========================
 -- Hovering opens the drawer
 -- =========================
+-- Runs the drawer's animations to their end, with the mouse kept on it.
+local function Settle()
+    local d = Drawer.Drawer
+    if not d or not d:IsShown() then return end
+    local wasOver = d.mouseOver
+    d.mouseOver = true
+    for _ = 1, 60 do d:GetScript("OnUpdate")(d, 0.05) end
+    d.mouseOver = wasOver
+end
+
 local function Hover(button)
     local onEnter = button:GetScript("OnEnter")
     assertTrue(onEnter, "the action button is hooked")
     button.mouseOver = true
     onEnter(button)
+    Settle()
 end
 
 Hover(trinketButton)
@@ -507,27 +529,63 @@ local first = Drawer.Buttons[1]
 assertTrue(first.drags and first.drags[1] == "LeftButton", "trinkets can be dragged")
 expect(first.clicks[2], "RightButtonUp", "and right-clicked")
 
--- Drag the first trinket onto the third.
-first:GetScript("OnDragStart")(first)
+-- The drawer's place on screen, for the cursor: 100 across and 200 up in
+-- its own units, at its scale.
+drawer.left, drawer.bottom = 100, 200
+local function CursorAt(index)
+    local x = drawer.left + 10
+    local y = drawer.bottom + Drawer.Spacing + (index - 1) * (45 + Drawer.Gap) + 20
+    H.setCursor(x * drawer.scale, y * drawer.scale)
+end
+local function DragTo(button, index)
+    button:GetScript("OnDragStart")(button)
+    if index then CursorAt(index) else H.setCursor(5000, 5000) end
+    drawer:GetScript("OnUpdate")(drawer, 0.01)
+end
+local function Drop(button)
+    button:GetScript("OnDragStop")(button)
+    Settle()
+end
+local SLOT1, SLOT2, SLOT3 = Drawer.Spacing, Drawer.Spacing + 45 + Drawer.Gap, Drawer.Spacing + 2 * (45 + Drawer.Gap)
+
+-- Drag the first trinket onto the third: the others slide down to make room.
+local secondButton, thirdButton = Drawer.Buttons[2], Drawer.Buttons[3]
+DragTo(first, 3)
 expect(first.moving, true, "the dragged trinket follows the mouse")
+expect(secondButton.targetY, SLOT1, "the second slides into the first place")
+expect(thirdButton.targetY, SLOT2, "the third into the second")
+assertTrue(secondButton.posY > SLOT1 and secondButton.posY < SLOT2, "and they glide there rather than jump")
+Settle()
+expect(secondButton.posY, SLOT1, "until they arrive")
+CursorAt(1)
+drawer:GetScript("OnUpdate")(drawer, 0.01)
+expect(secondButton.targetY, SLOT2, "moving back over the first place sends them back")
+CursorAt(3)
+drawer:GetScript("OnUpdate")(drawer, 0.01)
 drawer.mouseOver, trinketButton.mouseOver = false, false
 drawer:GetScript("OnUpdate")(drawer, 1)
 expect(drawer:IsShown(), true, "the drawer stays open while dragging, wherever the mouse goes")
 Hover(spellButton)
 expect(drawer:IsShown(), true, "even over another action button")
 spellButton.mouseOver = false
-Drawer.Buttons[3].mouseOver = true
+first:GetScript("OnEnter")(first)
+expect(tooltip.owner == first, false, "no tooltip while dragging")
 first:GetScript("OnDragStop")(first)
-Drawer.Buttons[3].mouseOver = false
 expect(first.moving, false, "dropped")
 expect(ShownIDs(), B .. "," .. C .. "," .. A, "it takes the third place")
+expect(Drawer.Buttons[3], first, "the same button carries it")
+expect(first.targetY, SLOT3, "and settles into the third place")
+assertTrue(first.posY ~= SLOT3, "from where it was dropped")
+Settle()
+expect(first.posY, SLOT3, "until it arrives")
 expect(table.concat(CarpenterDB.trinketDrawerOrder, ","), B .. "," .. C .. "," .. A, "and the order is saved")
 
--- Dropping it in empty space puts it back.
+-- Dropping it far from the drawer puts it back.
 local second = Drawer.Buttons[2]
-second:GetScript("OnDragStart")(second)
-second:GetScript("OnDragStop")(second)
-expect(ShownIDs(), B .. "," .. C .. "," .. A, "a drop on nothing changes nothing")
+DragTo(second, nil)
+Drop(second)
+expect(ShownIDs(), B .. "," .. C .. "," .. A, "a drop away from the drawer changes nothing")
+expect(second.posY, SLOT2, "and it goes back to its place")
 
 -- The saved order holds across openings, a new trinket goes last, and a
 -- trinket you've stopped carrying keeps its place.
@@ -536,13 +594,24 @@ bags[1][2] = WORN_14
 Hover(trinketButton)
 expect(ShownIDs(), B .. "," .. C .. "," .. A .. "," .. WORN_14, "a trinket without a place comes last")
 bags[1][2] = nil
-local saved = CarpenterDB.trinketDrawerOrder
-Drawer.Buttons[1]:GetScript("OnDragStart")(Drawer.Buttons[1])
-Drawer.Buttons[2].mouseOver = true
-Drawer.Buttons[1]:GetScript("OnDragStop")(Drawer.Buttons[1])
-Drawer.Buttons[2].mouseOver = false
+local leader = Drawer.Buttons[1]
+DragTo(leader, 2)
+Drop(leader)
 expect(ShownIDs(), C .. "," .. B .. "," .. A, "swapping the first two")
 expect(table.concat(CarpenterDB.trinketDrawerOrder, ","), C .. "," .. B .. "," .. A .. "," .. WORN_14, "keeps the absent trinket's place after them")
+
+-- Tooltips sit beside the drawer, on the side facing the screen's middle.
+local hovered = Drawer.Buttons[2]
+hovered:GetScript("OnEnter")(hovered)
+expect(tooltip.anchor, "ANCHOR_NONE", "the tooltip is placed by hand")
+expect(table.concat({ tooltip.points[1][1], tooltip.points[1][3], tooltip.points[1][4] }, ","), "BOTTOMLEFT,BOTTOMRIGHT,4", "right of a drawer on the left half")
+expect(tooltip.points[1][2], drawer, "beside the drawer, not the button")
+expect(tooltip.bag ~= nil, true, "showing the trinket")
+drawer.left = 1500
+hovered:GetScript("OnEnter")(hovered)
+expect(table.concat({ tooltip.points[1][1], tooltip.points[1][3], tooltip.points[1][4] }, ","), "BOTTOMRIGHT,BOTTOMLEFT,-4", "left of a drawer on the right half")
+hovered:GetScript("OnLeave")(hovered)
+drawer.left = 100
 
 -- Right-click hides a trinket.
 local function ButtonFor(itemID)
@@ -555,22 +624,22 @@ expect(ShownIDs(), C .. "," .. A, "right-click hides it")
 expect(CarpenterDB.trinketDrawerHidden[TRINKET_B], true, "and remembers it")
 expect(#equips, 0, "without equipping anything")
 
--- Alt shows hidden ones, greyed out; right-click brings one back.
-altDown = true
+-- Shift shows hidden ones, greyed out; right-click brings one back.
+shiftDown = true
 Drawer.OnModifierChanged()
-expect(ShownIDs(), C .. "," .. B .. "," .. A, "holding Alt shows the hidden trinket in its place")
+expect(ShownIDs(), C .. "," .. B .. "," .. A, "holding Shift shows the hidden trinket in its place")
 local hiddenButton = ButtonFor(TRINKET_B)
 expect(hiddenButton.alpha, 0.5, "faded")
 expect(hiddenButton.Icon.desaturated, true, "and grey")
 expect(ButtonFor(TRINKET_C).alpha, 1, "the others look as usual")
 hiddenButton:GetScript("OnClick")(hiddenButton, "RightButton")
 expect(CarpenterDB.trinketDrawerHidden[TRINKET_B], nil, "right-click brings it back")
-altDown = false
+shiftDown = false
 Drawer.OnModifierChanged()
-expect(ShownIDs(), C .. "," .. B .. "," .. A, "and it stays when Alt is let go")
+expect(ShownIDs(), C .. "," .. B .. "," .. A, "and it stays when Shift is let go")
 expect(ButtonFor(TRINKET_B).alpha, 1, "looking as usual")
 
--- With everything hidden, Alt over the button still opens the drawer.
+-- With everything hidden, Shift over the button still opens the drawer.
 for _, itemID in ipairs({ TRINKET_A, TRINKET_B, TRINKET_C }) do
     CarpenterDB.trinketDrawerHidden[itemID] = true
 end
@@ -578,21 +647,22 @@ Drawer.Refresh()
 expect(drawer:IsShown(), false, "nothing left to show: the drawer closes")
 Hover(trinketButton)
 expect(drawer:IsShown(), false, "and hovering opens nothing")
-altDown = true
+shiftDown = true
 Drawer.OnModifierChanged()
-expect(drawer:IsShown(), true, "holding Alt over the button opens it with the hidden trinkets")
+expect(drawer:IsShown(), true, "holding Shift over the button opens it with the hidden trinkets")
 expect(ShownIDs(), C .. "," .. B .. "," .. A, "all of them")
-altDown = false
+shiftDown = false
 trinketButton.mouseOver = false
 Drawer.Close()
 Drawer.OnModifierChanged()
-expect(drawer:IsShown(), false, "Alt away from the button opens nothing")
+expect(drawer:IsShown(), false, "Shift away from the button opens nothing")
 CarpenterDB.trinketDrawerOrder, CarpenterDB.trinketDrawerHidden = nil, nil
 ResetGame()
 
 -- Near the top of the screen it opens downward.
 local highButton = ActionButton(1, 500, 1300)
 Drawer.Open(highButton, 13)
+Settle()
 expect(drawer.points[1][1], "TOP", "too close to the top: it opens down")
 expect(drawer.points[1][3], "BOTTOM", "below the button")
 expect(Drawer.Buttons[1].points[1][1], "TOPLEFT", "the first trinket nearest the button")
@@ -602,11 +672,32 @@ expect(Drawer.Buttons[1].points[1][5], -SPACING, "a step below the button")
 bags = { [0] = { size = 8 } }
 for slot = 1, 8 do bags[0][slot] = TRINKET_B end
 Drawer.Open(trinketButton, 13)
+Settle()
 expect(drawer.width, 2 * 45 + GAP, "two columns")
 expect(drawer.height, SPACING + 6 * 45 + 5 * GAP, "six rows")
 expect(Drawer.Buttons[7].points[1][4], 45 + GAP, "the seventh starts the second column")
 expect(Drawer.Buttons[7].points[1][5], SPACING, "next to the button")
 ResetGame()
+
+-- A fresh drawer slides up out of the button and fades in.
+Drawer.Close()
+Drawer.Open(trinketButton, 13)
+local rising = Drawer.Buttons[1]
+expect(rising.posY, -45, "trinkets start on the button")
+expect(rising.posX, 0, "centred on it")
+expect(rising.alpha, 0, "unseen")
+expect(Drawer.Buttons[3].targetY, Drawer.Spacing + 2 * (45 + Drawer.Gap), "heading for their places")
+drawer:GetScript("OnUpdate")(drawer, Drawer.FadeTime / 3)
+assertTrue(rising.posY > -45 and rising.posY < Drawer.Spacing, "they rise")
+assertTrue(rising.alpha > 0 and rising.alpha < 1, "and fade in")
+Settle()
+expect(rising.posY, Drawer.Spacing, "until they're in place")
+expect(rising.alpha, 1, "fully shown")
+Drawer.Refresh()
+expect(rising.posY, Drawer.Spacing, "a refresh doesn't replay the slide")
+Drawer.Open(ownMacroButton, 14)
+expect(rising.posY, -45, "opening over another button does")
+Settle()
 
 -- Off: hovering does nothing.
 feature:Disable()

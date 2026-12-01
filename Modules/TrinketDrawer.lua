@@ -3,7 +3,7 @@
 -- trinket slots (13 and 14), so a click or keybind uses whatever is worn
 -- there. Hovering one on an action bar opens a drawer above the button with
 -- the trinkets in your bags; clicking one equips it in that slot. Drag a
--- trinket to reorder the drawer, right-click it to hide it, and hold Alt to
+-- trinket to reorder the drawer, right-click it to hide it, and hold Shift to
 -- see hidden ones (right-click brings one back).
 --
 -- Any macro whose /use line names slot 13 or 14 opens the drawer, so macros
@@ -58,6 +58,13 @@ TrinketDrawer.Scale = SCALE
 TrinketDrawer.Gap = GAP
 TrinketDrawer.Spacing = SPACING
 
+-- Trinkets ease toward their places (about 95% of the way in a sixth of a
+-- second) and fade in as they slide out of the button.
+local MOVE_SPEED = 18
+local FADE_TIME = 0.15
+local TOOLTIP_GAP = 4
+TrinketDrawer.FadeTime = FADE_TIME
+
 -- The buttons wear the action bar's own frame: WoW Forever's modern
 -- atlases, or Classic's quickslot.
 local MODERN_ART = {
@@ -89,7 +96,7 @@ local buttons = {}
 local queued = {}
 local hookedButtons = {}
 local dragging
--- The trinket macro button under the mouse, so holding Alt there opens a
+-- The trinket macro button under the mouse, so holding Shift there opens a
 -- drawer whose trinkets are all hidden.
 local hoverOwner, hoverSlot
 
@@ -221,11 +228,11 @@ local function SavedOrder() return SavedState("trinketDrawerOrder") end
 local function SavedHidden() return SavedState("trinketDrawerHidden") end
 
 local function ShowsHidden()
-    return type(IsAltKeyDown) == "function" and IsAltKeyDown() == true
+    return type(IsShiftKeyDown) == "function" and IsShiftKeyDown() == true
 end
 
 -- The drawer's trinkets: in the order you gave them, the rest in bag order
--- after. Hidden ones only while Alt is held.
+-- after. Hidden ones only while Shift is held.
 function TrinketDrawer.DrawerItems()
     local showHidden = ShowsHidden()
     local hidden = SavedHidden()
@@ -366,10 +373,27 @@ local function UpdateCooldown(button)
     end
 end
 
+-- Beside the drawer, level with the trinket, on the side facing the middle
+-- of the screen, so it covers neither the drawer nor the bar.
 local function OnSlotEnter(button)
     local item = button.item
-    if not item or not GameTooltip then return end
-    GameTooltip:SetOwner(button, "ANCHOR_RIGHT")
+    if dragging or not item or not GameTooltip or not drawer then return end
+    GameTooltip:SetOwner(button, "ANCHOR_NONE")
+    GameTooltip:ClearAllPoints()
+    local drawerX = drawer:GetCenter()
+    local screenX = UIParent:GetCenter()
+    local right = not (drawerX and screenX)
+        or drawerX * drawer:GetEffectiveScale() < screenX * UIParent:GetEffectiveScale()
+    local edge, tooltipEdge = right and "RIGHT" or "LEFT", right and "LEFT" or "RIGHT"
+    local x = right and TOOLTIP_GAP or -TOOLTIP_GAP
+    local ratio = drawer:GetEffectiveScale() / GameTooltip:GetEffectiveScale()
+    if drawer.up then
+        local y = ((button:GetBottom() or 0) - (drawer:GetBottom() or 0)) * ratio
+        GameTooltip:SetPoint("BOTTOM" .. tooltipEdge, drawer, "BOTTOM" .. edge, x, y)
+    else
+        local y = ((button:GetTop() or 0) - (drawer:GetTop() or 0)) * ratio
+        GameTooltip:SetPoint("TOP" .. tooltipEdge, drawer, "TOP" .. edge, x, y)
+    end
     GameTooltip:SetBagItem(item.bag, item.slot)
     GameTooltip:Show()
 end
@@ -416,24 +440,92 @@ local function OnSlotClick(button, mouseButton)
     TrinketDrawer.Pick(drawer.slot, item)
 end
 
--- Dragging a trinket carries it along; dropping it on another takes that
--- one's place.
+local function Clamp(value, low, high)
+    return math.max(low, math.min(high, value))
+end
+
+-- Where a place in the drawer sits, from the drawer's edge by the button.
+local function SlotPosition(index)
+    local size = drawer.size
+    local column = math.floor((index - 1) / MAX_ROWS)
+    local row = (index - 1) % MAX_ROWS
+    return column * (size + GAP), SPACING + row * (size + GAP)
+end
+
+local function PlaceButton(button)
+    local point = drawer.up and "BOTTOMLEFT" or "TOPLEFT"
+    button:ClearAllPoints()
+    button:SetPoint(point, drawer, point, button.posX, drawer.up and button.posY or -button.posY)
+end
+
+local function ApplyAlpha(button)
+    local hidden = button.item and button.item.hidden
+    button:SetAlpha((hidden and 0.5 or 1) * (button.fade or 1))
+end
+
+-- The place the dragged trinket would drop into: the one under the mouse,
+-- or back where it came from when the mouse is well away from the drawer.
+local function DragTarget()
+    local from = dragging.index
+    local count = drawer.items and #drawer.items or 0
+    local left, bottom, right, top = drawer:GetLeft(), drawer:GetBottom(), drawer:GetRight(), drawer:GetTop()
+    if not left or not bottom or type(GetCursorPosition) ~= "function" or count == 0 then return from end
+    local scale = drawer:GetEffectiveScale()
+    local x, y = GetCursorPosition()
+    x, y = x / scale, y / scale
+    local size = drawer.size
+    if x < left - size or x > right + size or y < bottom - size or y > top + size then return from end
+    local pitch = size + GAP
+    local column = Clamp(math.floor((x - left) / pitch), 0, drawer.columns - 1)
+    local fromEdge = drawer.up and (y - bottom) or (top - y)
+    local row = Clamp(math.floor((fromEdge - SPACING) / pitch), 0, drawer.rows - 1)
+    return Clamp(column * MAX_ROWS + row + 1, 1, count)
+end
+
+-- Makes room for the dragged trinket at its target: the others slide over.
+local function PreviewDrag(target)
+    local order = {}
+    for index = 1, #drawer.items do
+        if buttons[index] ~= dragging then order[#order + 1] = buttons[index] end
+    end
+    table.insert(order, Clamp(target, 1, #order + 1), dragging)
+    for index, button in ipairs(order) do
+        if button ~= dragging then
+            button.targetX, button.targetY = SlotPosition(index)
+        end
+    end
+end
+
+-- Dragging a trinket carries it along while the others make room; dropping
+-- it keeps the new order and it settles into its place.
 local function OnSlotDragStart(button)
-    if not button.item then return end
+    if not button.item or not drawer then return end
     dragging = button
+    drawer.dragTarget = button.index
     if GameTooltip then GameTooltip:Hide() end
     if button.Raise then button:Raise() end
     button:StartMoving()
 end
 
 local function OnSlotDragStop(button)
+    if dragging ~= button then return end
+    local target = DragTarget()
     button:StopMovingOrSizing()
-    dragging = nil
-    local target
-    for index, other in ipairs(buttons) do
-        if other ~= button and other:IsShown() and other:IsMouseOver() then target = index end
+    local left, drawerLeft = button:GetLeft(), drawer:GetLeft()
+    if left and drawerLeft then
+        button.posX = left - drawerLeft
+        if drawer.up then
+            button.posY = (button:GetBottom() or 0) - (drawer:GetBottom() or 0)
+        else
+            button.posY = (drawer:GetTop() or 0) - (button:GetTop() or 0)
+        end
     end
-    if target and button.index then TrinketDrawer.Move(button.index, target) end
+    dragging, drawer.dragTarget = nil, nil
+    local from = button.index
+    if from and target ~= from then
+        TrinketDrawer.Move(from, target)
+        table.insert(buttons, target, table.remove(buttons, from))
+    end
     if Refresh then Refresh() end
 end
 
@@ -516,9 +608,9 @@ end
 local function SetSlotItem(button, item, slot)
     button.item = item
     button.Icon:SetTexture(item.icon)
-    -- A hidden trinket, shown while Alt is held, is greyed out.
+    -- A hidden trinket, shown while Shift is held, is greyed out.
     if button.Icon.SetDesaturated then button.Icon:SetDesaturated(item.hidden == true) end
-    button:SetAlpha(item.hidden and 0.5 or 1)
+    ApplyAlpha(button)
     if IsWearable(item) then
         button.Icon:SetVertexColor(1, 1, 1)
     else
@@ -542,7 +634,7 @@ local function FitsAbove(owner, height)
     return (top + height * SCALE) * owner:GetEffectiveScale() <= screenTop * UIParent:GetEffectiveScale()
 end
 
-local function Layout(owner, slot, items)
+local function Layout(owner, slot, items, intro)
     -- The drawer follows the button's own size and scale, whatever bar it's on.
     drawer:SetScale(owner:GetEffectiveScale() / UIParent:GetEffectiveScale() * SCALE)
     local size = owner:GetWidth()
@@ -554,10 +646,12 @@ local function Layout(owner, slot, items)
     local width = columns * size + (columns - 1) * GAP
     local height = SPACING + rows * size + (rows - 1) * GAP
     drawer:SetSize(width, height)
+    drawer.size, drawer.columns, drawer.rows = size, columns, rows
 
     -- Centred on the button, the first trinket nearest to it. The step
     -- between them is part of the drawer, so the mouse never leaves both.
     local up = FitsAbove(owner, height)
+    local flipped = drawer.up ~= up
     drawer.up = up
     drawer:ClearAllPoints()
     if up then
@@ -566,7 +660,11 @@ local function Layout(owner, slot, items)
         drawer:SetPoint("TOP", owner, "BOTTOM", 0, 0)
     end
 
+    -- A fresh drawer slides out of the button: every trinket starts on it
+    -- and fades in on its way to its place. Otherwise trinkets glide from
+    -- where they are.
     drawer.items = items
+    local startX, startY = (width - size) / 2, -size / SCALE
     for index, item in ipairs(items) do
         local button = buttons[index]
         if not button then
@@ -575,16 +673,13 @@ local function Layout(owner, slot, items)
         end
         button.index = index
         SizeSlotButton(button, size)
-        local column = math.floor((index - 1) / MAX_ROWS)
-        local row = (index - 1) % MAX_ROWS
-        local x = column * (size + GAP)
-        local y = SPACING + row * (size + GAP)
-        button:ClearAllPoints()
-        if up then
-            button:SetPoint("BOTTOMLEFT", drawer, "BOTTOMLEFT", x, y)
-        else
-            button:SetPoint("TOPLEFT", drawer, "TOPLEFT", x, -y)
+        button.targetX, button.targetY = SlotPosition(index)
+        if intro then
+            button.posX, button.posY, button.fade = startX, startY, 0
+        elseif flipped or not button.posX or not button:IsShown() then
+            button.posX, button.posY, button.fade = button.targetX, button.targetY, 1
         end
+        PlaceButton(button)
         SetSlotItem(button, item, slot)
         button:Show()
     end
@@ -594,17 +689,49 @@ local function Layout(owner, slot, items)
     end
 end
 
+-- Eases every trinket toward its place and fades in the ones still sliding
+-- out. The dragged one follows the mouse instead.
+local function Animate(elapsed)
+    local step = 1 - math.exp(-elapsed * MOVE_SPEED)
+    for _, button in ipairs(buttons) do
+        if button:IsShown() and button ~= dragging and button.targetX then
+            local dx, dy = button.targetX - button.posX, button.targetY - button.posY
+            if dx ~= 0 or dy ~= 0 then
+                if math.abs(dx) < 0.1 and math.abs(dy) < 0.1 then
+                    button.posX, button.posY = button.targetX, button.targetY
+                else
+                    button.posX, button.posY = button.posX + dx * step, button.posY + dy * step
+                end
+                PlaceButton(button)
+            end
+            if (button.fade or 1) < 1 then
+                button.fade = math.min(1, button.fade + elapsed / FADE_TIME)
+                ApplyAlpha(button)
+            end
+        end
+    end
+end
+
 local function OnDrawerUpdate(self, elapsed)
+    elapsed = elapsed or 0
     local owner = self.owner
     if not owner or not owner:IsVisible() then
         TrinketDrawer.Close()
         return
     end
+    if dragging then
+        local target = DragTarget()
+        if target ~= self.dragTarget then
+            self.dragTarget = target
+            PreviewDrag(target)
+        end
+    end
+    Animate(elapsed)
     if dragging or self:IsMouseOver() or owner:IsMouseOver() then
         self.away = 0
         return
     end
-    self.away = (self.away or 0) + (elapsed or 0)
+    self.away = (self.away or 0) + elapsed
     if self.away >= LEAVE_DELAY then TrinketDrawer.Close() end
 end
 
@@ -649,8 +776,9 @@ function TrinketDrawer.Open(owner, slot)
         return
     end
     EnsureDrawer()
+    local intro = not drawer:IsShown() or drawer.owner ~= owner
     drawer.owner, drawer.slot, drawer.away = owner, slot, 0
-    Layout(owner, slot, items)
+    Layout(owner, slot, items, intro)
     drawer:Show()
 end
 
@@ -659,6 +787,7 @@ function TrinketDrawer.Close()
         dragging:StopMovingOrSizing()
         dragging = nil
     end
+    if drawer then drawer.dragTarget = nil end
     if drawer and drawer:IsShown() then drawer:Hide() end
 end
 
@@ -684,7 +813,7 @@ local function OnActionButtonEnter(button)
     end
 end
 
--- Alt shows the hidden trinkets in an open drawer, or opens one over the
+-- Shift shows the hidden trinkets in an open drawer, or opens one over the
 -- button under the mouse.
 function TrinketDrawer.OnModifierChanged()
     if not active then return end
