@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.9.5
+
+- New in the Action Bars settings: Trinket Drawer, on Classic Era, TBC and WoW Forever. It creates two macros that use your top and bottom trinket. Hover one on your action bar and the trinkets in your bags slide up from behind it: click one to equip it in that slot, or pick one in combat and it goes on when the fight ends. Drag to reorder, right-click to hide, and hold Shift to see hidden ones; each slot keeps its own. Your own /use 13 and /use 14 macros open it too.
+- New in the Action Bars settings on Classic Era, TBC and WoW Forever: Proc Glow. It plays the game's proc glow on an ability while a proc makes it usable: Overpower, Revenge, Execute, Victory Rush, Rampage, Riposte, Counterattack, Mongoose Bite, Kill Command, Hammer of Wrath, and Ambush and Garrote out of stealth. Shadow Trance lights Shadow Bolt, and the priest's Clearcasting lights Flash Heal, Binding Heal and Greater Heal.
+- Mount Speed Trinket comes to WoW Forever. It equips The Desert Rose in desert zones and Carrot on a Stick elsewhere, and swaps between them as you ride across a zone border.
+- Chat Filter comes to Retail and WoW Forever: WTS, WTB and LFW posts in General and in player yells are hidden, in every language. Trade, party, say and your own posts stay.
+- Poison Warning can show as scrolling text that rises over your character, like the game's combat text, instead of the red line at the top. A worn-off poison reads "<Instant Poison VI> fades".
+- On WoW Forever, the portrait's crowd control icon now shows every crowd control the game flags, Sap, polymorphs, fears, Blind and silences included. On Classic, Disarm and Riposte count as crowd control on the portrait and nameplates.
+- Consumable Macros use Arathi Basin, Warsong Gulch, Alterac Valley and Darkspear Islands rations and bandages only inside their battleground, and there first.
+- The settings window has a scroll bar where the divider was, with small arrows at its ends. It grows a little when you hover it.
+- On the hidden version-number page, the Fish macro now also hooks the bobber: press it again while the line is out. The PvP Roll's banner is styled like StoryMode's, and the result shows in your chat: "You take the fight vs. Empowered Brute".
+
 ## 1.9.4
 
 - The Well Fed macro now picks food by the stats your class and talents use, so a rogue eats for Agility rather than Fishing. It reads which stat each food gives and weighs it for your role: tank or healer when you've taken that group role, else your talents or spec, else your class. Fishing, herbalism and movement speed foods come last. Classic foods that only say "Also increases your Agility by 10" now count too.
