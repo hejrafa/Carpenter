@@ -15,6 +15,7 @@ local defaults = {
     actionBarFaderEnabled = false,
     actionBarRangeEnabled = false,
     procGlowEnabled = false,
+    trinketDrawerEnabled = false,
     hideStanceBarEnabled = false,
     -- Interface
     smallerExpBarEnabled = false,

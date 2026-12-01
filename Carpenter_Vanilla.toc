@@ -51,6 +51,7 @@ Core\SpellData.lua
 Modules\HideUIElements.lua
 Modules\ActionBarRange.lua
 Modules\ProcGlow.lua
+Modules\TrinketDrawer.lua
 
 # Interface
 Modules\StatusTrackingBars.lua

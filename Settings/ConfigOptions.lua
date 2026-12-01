@@ -18,6 +18,7 @@ function Options.Create(context)
     local ShowCarrotSlots = SideLogic.CarrotSlots or context.ShowCarrotSlots
     local ShowMacroPreviews = SideLogic.MacroPreviews or context.ShowMacroPreviews
     local ShowPoisonMacroPreviews = SideLogic.PoisonMacroPreviews or context.ShowPoisonMacroPreviews
+    local ShowTrinketDrawerPreviews = SideLogic.TrinketDrawerPreviews or context.ShowTrinketDrawerPreviews
     local ShowSellJunkOptions = SideLogic.SellJunkOptions or context.ShowSellJunkOptions
     local ShowAutoRepairOptions = SideLogic.AutoRepairOptions or context.ShowAutoRepairOptions
     local ShowWorldMapOptions = SideLogic.WorldMapOptions or context.ShowWorldMapOptions
@@ -108,6 +109,12 @@ function Options.Create(context)
                     label = L.OPTION_PROC_GLOW or "Proc Glow",
                     description = Description("DESC_PROC_GLOW"),
                     image = GetSettingsImage("actionbar.png"),
+                },
+                {
+                    key = "trinketDrawerEnabled",
+                    label = L.OPTION_TRINKET_DRAWER or "Trinket Drawer",
+                    description = Description("DESC_TRINKET_DRAWER"),
+                    sideLogic = ShowTrinketDrawerPreviews,
                 },
                 {
                     key = "hideStanceBarEnabled",

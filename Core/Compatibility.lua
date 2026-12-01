@@ -63,6 +63,7 @@ local featureManifest = {
         { clients = "vanilla tbc forever", files = { "Modules/ProcGlow.lua" } },
         notOn = { retail = "Retail glows its reactive abilities itself, and the Classic ones are everyday abilities there" },
     },
+    trinketDrawerEnabled = { { clients = "vanilla tbc forever", files = { "Modules/TrinketDrawer.lua" } } },
 
     -- Interface
     smallerExpBarEnabled = { { clients = CLASSIC, files = { "Modules/SmallerExpBar.lua" } } },

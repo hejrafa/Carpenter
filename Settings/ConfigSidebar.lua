@@ -135,6 +135,9 @@ function Sidebar.Create(context)
                 if _G["CP_PoisonPreview_" .. n] then _G["CP_PoisonPreview_" .. n]:Hide() end
             end
         end
+        for _, slot in ipairs({ 13, 14 }) do
+            if _G["CP_TrinketPreview_" .. slot] then _G["CP_TrinketPreview_" .. slot]:Hide() end
+        end
         local filters = { "CP_Filter_TradeBots", "CP_Filter_Gambling", "CP_Filter_Duplicates" }
         for _, name in ipairs(filters) do
             if _G[name] then _G[name]:Hide() end
@@ -294,6 +297,47 @@ function Sidebar.Create(context)
         end
     end
 
+    -- The Trinket Drawer's two macros, showing the trinket each slot holds.
+    local TRINKET_MACROS = {
+        { slot = 13, macro = "CarpenterTrink13", label = L.TRINKET_DRAWER_TOP or "Top" },
+        { slot = 14, macro = "CarpenterTrink14", label = L.TRINKET_DRAWER_BOTTOM or "Bottom" },
+    }
+
+    local function TrinketPreviewIcon(slot)
+        return (GetInventoryItemTexture and GetInventoryItemTexture("player", slot))
+            or "Interface\\Icons\\INV_Misc_QuestionMark"
+    end
+
+    local function ShowTrinketDrawerPreviews()
+        ShowSideContent()
+        if not _G["CP_TrinketPreview_13"] then
+            local iconSize, spacing = 34, 12
+            local totalWidth = (#TRINKET_MACROS * iconSize) + ((#TRINKET_MACROS - 1) * spacing)
+            local startX = -(totalWidth / 2) + (iconSize / 2)
+            for index, trinket in ipairs(TRINKET_MACROS) do
+                local p = CreateFrame("Button", "CP_TrinketPreview_" .. trinket.slot, sideContent)
+                p:SetSize(iconSize, iconSize)
+                p:SetPoint("CENTER", sideContent, "TOP", startX + ((index - 1) * (iconSize + spacing)), -iconSize / 2)
+                StyleMacroPreviewButton(p, TrinketPreviewIcon(trinket.slot))
+                local l = p:CreateFontString(nil, "OVERLAY")
+                l:SetFont(STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF", 9, "OUTLINE")
+                l:SetPoint("TOP", p, "BOTTOM", 0, -4)
+                l:SetTextColor(0.67, 0.67, 0.67, 1)
+                l:SetText(trinket.label)
+                p:RegisterForDrag("LeftButton")
+                p:SetScript("OnDragStart", function()
+                    local idx = GetMacroIndexByName(trinket.macro)
+                    if idx > 0 then PickupMacro(idx) end
+                end)
+            end
+        end
+        for _, trinket in ipairs(TRINKET_MACROS) do
+            local p = _G["CP_TrinketPreview_" .. trinket.slot]
+            p.icon:SetTexture(TrinketPreviewIcon(trinket.slot))
+            p:Show()
+        end
+    end
+
     local function ShowSellJunkOptions()
         ShowSideContent()
     end
@@ -439,6 +483,7 @@ function Sidebar.Create(context)
             CarrotSlots = ShowCarrotSlots,
             MacroPreviews = ShowMacroPreviews,
             PoisonMacroPreviews = ShowPoisonMacroPreviews,
+            TrinketDrawerPreviews = ShowTrinketDrawerPreviews,
             SellJunkOptions = ShowSellJunkOptions,
             AutoRepairOptions = ShowAutoRepairOptions,
             WorldMapOptions = ShowWorldMapOptions,
@@ -446,6 +491,7 @@ function Sidebar.Create(context)
         ShowCarrotSlots = ShowCarrotSlots,
         ShowMacroPreviews = ShowMacroPreviews,
         ShowPoisonMacroPreviews = ShowPoisonMacroPreviews,
+        ShowTrinketDrawerPreviews = ShowTrinketDrawerPreviews,
         ShowSellJunkOptions = ShowSellJunkOptions,
         ShowAutoRepairOptions = ShowAutoRepairOptions,
         ShowWorldMapOptions = ShowWorldMapOptions,
