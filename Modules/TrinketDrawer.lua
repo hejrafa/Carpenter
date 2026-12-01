@@ -60,7 +60,8 @@ TrinketDrawer.Gap = GAP
 TrinketDrawer.Spacing = SPACING
 
 -- Trinkets ease toward their places (about 95% of the way in a sixth of a
--- second) and fade in as they slide out of the button.
+-- second), fading in as they slide out of the button and out as they slide
+-- back in.
 local MOVE_SPEED = 18
 local FADE_TIME = 0.15
 local TOOLTIP_GAP = 4
@@ -387,7 +388,7 @@ end
 -- of the screen, so it covers neither the drawer nor the bar.
 local function OnSlotEnter(button)
     local item = button.item
-    if dragging or not item or not GameTooltip or not drawer then return end
+    if dragging or not item or not GameTooltip or not drawer or drawer.closing then return end
     GameTooltip:SetOwner(button, "ANCHOR_NONE")
     GameTooltip:ClearAllPoints()
     local drawerX = drawer:GetCenter()
@@ -442,7 +443,7 @@ end
 
 local function OnSlotClick(button, mouseButton)
     local item = button.item
-    if not item or not drawer or not drawer.slot then return end
+    if not item or not drawer or not drawer.slot or drawer.closing then return end
     -- Right-click hides it, or brings a hidden one back.
     if mouseButton == "RightButton" then
         TrinketDrawer.ToggleHidden(item)
@@ -512,7 +513,7 @@ end
 -- Dragging a trinket carries it along while the others make room; dropping
 -- it keeps the new order and it settles into its place.
 local function OnSlotDragStart(button)
-    if not button.item or not drawer then return end
+    if not button.item or not drawer or drawer.closing then return end
     dragging = button
     drawer.dragTarget = button.index
     if GameTooltip then GameTooltip:Hide() end
@@ -677,7 +678,9 @@ local function Layout(owner, slot, items, intro)
     -- and fades in on its way to its place. Otherwise trinkets glide from
     -- where they are.
     drawer.items = items
+    drawer.closing = nil
     local startX, startY = (width - size) / 2, -size / SCALE
+    drawer.startX, drawer.startY = startX, startY
     for index, item in ipairs(items) do
         local button = buttons[index]
         if not button then
@@ -692,6 +695,7 @@ local function Layout(owner, slot, items, intro)
         elseif flipped or not button.posX or not button:IsShown() then
             button.posX, button.posY, button.fade = button.targetX, button.targetY, 1
         end
+        button.fadeTarget = 1
         PlaceButton(button)
         SetSlotItem(button, item, slot)
         button:Show()
@@ -702,8 +706,8 @@ local function Layout(owner, slot, items, intro)
     end
 end
 
--- Eases every trinket toward its place and fades in the ones still sliding
--- out. The dragged one follows the mouse instead.
+-- Eases every trinket toward its place and fades it toward shown, or hidden
+-- while the drawer closes. The dragged one follows the mouse instead.
 local function Animate(elapsed)
     local step = 1 - math.exp(-elapsed * MOVE_SPEED)
     for _, button in ipairs(buttons) do
@@ -717,12 +721,26 @@ local function Animate(elapsed)
                 end
                 PlaceButton(button)
             end
-            if (button.fade or 1) < 1 then
-                button.fade = math.min(1, button.fade + elapsed / FADE_TIME)
+            local fade, fadeTarget = button.fade or 1, button.fadeTarget or 1
+            if fade ~= fadeTarget then
+                local step = elapsed / FADE_TIME
+                if fadeTarget > fade then
+                    button.fade = math.min(fadeTarget, fade + step)
+                else
+                    button.fade = math.max(fadeTarget, fade - step)
+                end
                 ApplyAlpha(button)
             end
         end
     end
+end
+
+-- True once every trinket has faded out on its way back into the button.
+local function FadedOut()
+    for index = 1, drawer.items and #drawer.items or 0 do
+        if (buttons[index].fade or 1) > 0 then return false end
+    end
+    return true
 end
 
 local function OnDrawerUpdate(self, elapsed)
@@ -731,6 +749,17 @@ local function OnDrawerUpdate(self, elapsed)
     if not owner or not owner:IsVisible() then
         TrinketDrawer.Close()
         return
+    end
+    -- Sliding back in. Back on the button, it opens again from where the
+    -- trinkets are.
+    if self.closing then
+        if owner:IsMouseOver() then
+            TrinketDrawer.Open(owner, self.slot)
+        else
+            Animate(elapsed)
+            if FadedOut() then TrinketDrawer.Close() end
+            return
+        end
     end
     if dragging then
         local target = DragTarget()
@@ -745,7 +774,7 @@ local function OnDrawerUpdate(self, elapsed)
         return
     end
     self.away = (self.away or 0) + elapsed
-    if self.away >= LEAVE_DELAY then TrinketDrawer.Close() end
+    if self.away >= LEAVE_DELAY then TrinketDrawer.Close(true) end
 end
 
 local function OnDrawerEvent(_, event)
@@ -795,19 +824,35 @@ function TrinketDrawer.Open(owner, slot)
     drawer:Show()
 end
 
-function TrinketDrawer.Close()
+-- Closes at once, or with animated set, slides the trinkets back into the
+-- button and fades them out first.
+function TrinketDrawer.Close(animated)
     if dragging then
         dragging:StopMovingOrSizing()
         dragging = nil
     end
-    if drawer then drawer.dragTarget = nil end
-    if drawer and drawer:IsShown() then drawer:Hide() end
+    if not drawer then return end
+    drawer.dragTarget = nil
+    if not drawer:IsShown() then return end
+    if animated then
+        if not drawer.closing then
+            drawer.closing = true
+            for index = 1, drawer.items and #drawer.items or 0 do
+                local button = buttons[index]
+                button.targetX, button.targetY = drawer.startX, drawer.startY
+                button.fadeTarget = 0
+            end
+        end
+        return
+    end
+    drawer.closing = nil
+    drawer:Hide()
 end
 
 -- After a swap, a bag change or a new order, while the drawer is open; not
--- while a trinket is being dragged.
+-- while a trinket is being dragged or the drawer is closing.
 Refresh = function()
-    if dragging or not drawer or not drawer:IsShown() then return end
+    if dragging or not drawer or not drawer:IsShown() or drawer.closing then return end
     TrinketDrawer.Open(drawer.owner, drawer.slot)
 end
 TrinketDrawer.Refresh = Refresh
@@ -822,7 +867,7 @@ local function OnActionButtonEnter(button)
     if slot then
         TrinketDrawer.Open(button, slot)
     elseif drawer and drawer:IsShown() and drawer.owner ~= button then
-        TrinketDrawer.Close()
+        TrinketDrawer.Close(true)
     end
 end
 

@@ -321,9 +321,11 @@ local function Settle()
     d.mouseOver = wasOver
 end
 
+-- The mouse moves onto one action button, and so off the others.
 local function Hover(button)
     local onEnter = button:GetScript("OnEnter")
     assertTrue(onEnter, "the action button is hooked")
+    for _, other in ipairs(ActionBarButtonEventsFrame.frames) do other.mouseOver = false end
     button.mouseOver = true
     onEnter(button)
     Settle()
@@ -487,12 +489,47 @@ expect(drawer:IsShown(), true, "the drawer stays while the mouse is on it")
 drawer.mouseOver = false
 onUpdate(drawer, 0.15)
 expect(drawer:IsShown(), true, "a moment's gap doesn't close it")
+expect(drawer.closing, nil, "or start to")
 onUpdate(drawer, 0.15)
-expect(drawer:IsShown(), false, "it closes once the mouse has left both")
+local sinking = Drawer.Buttons[1]
+expect(drawer.closing, true, "once the mouse has left both, the trinkets head back")
+expect(sinking.targetY, -45, "into the button")
+expect(sinking.targetX, 0, "centred on it")
+expect(sinking.fadeTarget, 0, "fading out")
+onUpdate(drawer, Drawer.FadeTime / 3)
+assertTrue(sinking.posY < Drawer.Spacing and sinking.posY > -45, "they sink")
+assertTrue(sinking.alpha > 0 and sinking.alpha < 1, "and fade")
+expect(drawer:IsShown(), true, "the drawer stays until they're in")
+Drawer.Refresh()
+expect(drawer.closing, true, "a bag change doesn't bring them back out")
+sinking:GetScript("OnClick")(sinking, "LeftButton")
+expect(#equips, 0, "a sinking trinket can't be clicked")
+
+-- Back on the button half way: they head out again from where they are.
+local midway = sinking.posY
+trinketButton.mouseOver = true
+onUpdate(drawer, 0.01)
+expect(drawer.closing, nil, "back on the button it opens again")
+expect(sinking.targetY, Drawer.Spacing, "the trinkets head out again")
+expect(sinking.fadeTarget, 1, "fading in")
+assertTrue(sinking.posY > midway, "from where they were, not from the button")
+Settle()
+expect(sinking.alpha, 1, "all the way")
+
+-- Leaving for good: they sink back in and the drawer hides.
+trinketButton.mouseOver = false
+onUpdate(drawer, 0.3)
+for _ = 1, 10 do onUpdate(drawer, 0.05) end
+expect(drawer:IsShown(), false, "it hides once they're back in the button")
+expect(drawer.closing, nil, "and is ready to open again")
 
 Hover(trinketButton)
-Hover(spellButton)
-expect(drawer:IsShown(), false, "moving on to another button closes it")
+spellButton.mouseOver = true
+trinketButton.mouseOver = false
+spellButton:GetScript("OnEnter")(spellButton)
+expect(drawer.closing, true, "moving on to another button sends them back in")
+Settle()
+expect(drawer:IsShown(), false, "and closes it")
 Hover(fireballButton)
 expect(drawer:IsShown(), false, "a macro without a trinket opens nothing")
 Hover(ownMacroButton)
