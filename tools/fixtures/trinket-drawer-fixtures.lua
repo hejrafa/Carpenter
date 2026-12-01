@@ -240,7 +240,7 @@ function GetActionInfo(action) return actions[action] and actions[action].type e
 C_ActionBar = { GetActionText = function(action) return actions[action] and actions[action].name end }
 
 local function ActionButton(action, left, bottom)
-    return H.Frame({ action = action, left = left, bottom = bottom, width = 45, height = 45, scale = 0.6, mouseOver = false })
+    return H.Frame({ action = action, left = left, bottom = bottom, width = 45, height = 45, scale = 0.6, mouseOver = false, strata = "MEDIUM", level = 10 })
 end
 local trinketButton = ActionButton(1, 500, 100)
 local spellButton = ActionButton(2, 550, 100)
@@ -336,7 +336,7 @@ local drawer = Drawer.Drawer
 assertTrue(drawer and drawer:IsShown(), "hovering the macro opens the drawer")
 expect(drawer.owner, trinketButton, "for the hovered button")
 expect(drawer.slot, 13, "and its slot")
-expect(drawer.strata, "DIALOG", "above the action bars")
+expect(drawer.strata, "LOW", "one layer behind the action bar")
 expect(drawer.clamped, true, "kept on screen")
 expect(drawer.scale, 0.6 / 0.8 * Drawer.Scale, "a little smaller than the button")
 
@@ -713,6 +713,17 @@ ownMacroButton.mouseOver = false
 Drawer.Close()
 CarpenterDB.trinketDrawerSlots = nil
 ResetGame()
+
+-- A button on the lowest layer: the drawer sits under it within that layer.
+local groundButton = ActionButton(1, 500, 100)
+groundButton.strata = "BACKGROUND"
+Drawer.Open(groundButton, 13)
+expect(drawer.strata, "BACKGROUND", "on the button's own layer")
+expect(drawer.level, 7, "three levels under it, below its trinkets' cooldowns")
+Drawer.Close()
+Drawer.Open(trinketButton, 13)
+expect(drawer.strata, "LOW", "back behind a MEDIUM bar")
+Drawer.Close()
 
 -- Near the top of the screen it opens downward.
 local highButton = ActionButton(1, 500, 1300)

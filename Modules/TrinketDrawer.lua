@@ -640,6 +640,30 @@ local function UpdateCooldowns()
     end
 end
 
+-- The drawer sits one layer below the button's, so its trinkets slide out
+-- from behind the bar and back in behind it. On the lowest layer it sits
+-- under the button within it, deep enough for its buttons' cooldowns too.
+local STRATA_BELOW = {
+    LOW = "BACKGROUND",
+    MEDIUM = "LOW",
+    HIGH = "MEDIUM",
+    DIALOG = "HIGH",
+    FULLSCREEN = "DIALOG",
+    FULLSCREEN_DIALOG = "FULLSCREEN",
+    TOOLTIP = "FULLSCREEN_DIALOG",
+}
+
+local function PlaceBehind(owner)
+    local strata = owner.GetFrameStrata and owner:GetFrameStrata()
+    local below = strata and STRATA_BELOW[strata]
+    if below then
+        drawer:SetFrameStrata(below)
+    else
+        drawer:SetFrameStrata(strata or "BACKGROUND")
+        drawer:SetFrameLevel(math.max(0, (owner:GetFrameLevel() or 0) - 3))
+    end
+end
+
 -- Opens up unless the screen's top edge is too close, then down.
 local function FitsAbove(owner, height)
     local top = owner:GetTop()
@@ -651,6 +675,7 @@ end
 local function Layout(owner, slot, items, intro)
     -- The drawer follows the button's own size and scale, whatever bar it's on.
     drawer:SetScale(owner:GetEffectiveScale() / UIParent:GetEffectiveScale() * SCALE)
+    PlaceBehind(owner)
     local size = owner:GetWidth()
     if not size or size <= 0 then size = DEFAULT_SIZE end
 
@@ -789,7 +814,7 @@ local function EnsureDrawer()
     if drawer then return drawer end
     drawer = CreateFrame("Frame", "CarpenterTrinketDrawer", UIParent)
     drawer:Hide()
-    drawer:SetFrameStrata("DIALOG")
+    drawer:SetFrameStrata("LOW")
     drawer:SetClampedToScreen(true)
     drawer:EnableMouse(true)
     drawer:SetScript("OnUpdate", OnDrawerUpdate)
