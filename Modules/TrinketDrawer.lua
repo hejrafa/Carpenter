@@ -5,11 +5,11 @@
 -- the trinkets in your bags; clicking one equips it in that slot.
 --
 -- Any macro whose /use line names slot 13 or 14 opens the drawer, so macros
--- of your own work too. The drawer is built from the character sheet's
--- equipment flyout art, but it is Carpenter's own frame: the action buttons
--- only get an OnEnter hook, and nothing is written to them. The game refuses
--- gear swaps in combat and while dead, so a pick made then waits and goes on
--- as soon as it can.
+-- of your own work too. The drawer is the game's menu box holding buttons in
+-- the action bar's own frame, but it is Carpenter's own frame: the action
+-- buttons only get an OnEnter hook, and nothing is written to them. The game
+-- refuses gear swaps in combat and while dead, so a pick made then waits and
+-- goes on as soon as it can.
 local _, ns = ...
 ns = ns or {}
 ns.Private = ns.Private or {}
@@ -47,45 +47,41 @@ local LEAVE_DELAY = 0.2
 TrinketDrawer.MaxRows = MAX_ROWS
 TrinketDrawer.LeaveDelay = LEAVE_DELAY
 
--- The game's own gear picker: the character sheet's equipment flyout, with
--- its background and item buttons. Its sizes are EquipmentFlyout.lua's: 37
--- wide slots, 41 apart across and 42 down, the first 8 in and 7 down.
-local FLYOUT_ART = "Interface\\PaperDollInfoFrame\\UI-GearManager-Flyout"
-local SLOT_SIZE, SLOT_PITCH_X, SLOT_PITCH_Y = 37, 41, 42
-local SLOT_LEFT, SLOT_TOP = 8, 7
-TrinketDrawer.SlotSize = SLOT_SIZE
-TrinketDrawer.SlotLeft = SLOT_LEFT
-TrinketDrawer.SlotTop = SLOT_TOP
+-- The drawer is the game's own menu box, the one its right-click menus use,
+-- with the room Blizzard leaves around a menu's content (MenuTemplates.lua):
+-- WoW Forever's dark box, or Classic's over a black fill.
+local MENU_STYLES = {
+    modern = {
+        atlas = "common-dropdown-bg",
+        alpha = 0.925,
+        outset = { left = 10, top = 3, right = 10, bottom = 3 },
+        inset = { left = 8, top = 8, right = 8, bottom = 15 },
+    },
+    classic = {
+        atlas = "common-dropdown-classic-bg",
+        fill = 0.8,
+        fillInset = 6,
+        outset = { left = 3, top = 3, right = 3, bottom = 4 },
+        inset = { left = 8, top = 10, right = 8, bottom = 10 },
+    },
+}
+TrinketDrawer.MenuStyles = MENU_STYLES
 
--- The background comes in rows of five. A column is cut from them the way
--- Blizzard cuts a single slot: the left half of the first slot meets the
--- right half of the last, and a middle strip spans one slot centre to the
--- next. One trinket gets Blizzard's own single slot.
-local FLYOUT_COLUMNS = {
-    left = { 0, 25 / 256, 25 },
-    middle = { 25 / 256, 66 / 256, 41 },
-    right = { 189 / 256, 214 / 256, 25 },
+-- The buttons wear the action bar's own frame: WoW Forever's modern
+-- atlases, or Classic's quickslot.
+local MODERN_ART = {
+    normal = "UI-HUD-ActionBar-IconFrame",
+    pushed = "UI-HUD-ActionBar-IconFrame-Down",
+    highlight = "UI-HUD-ActionBar-IconFrame-Mouseover",
+    mask = "UI-HUD-ActionBar-IconFrame-Mask",
 }
-local FLYOUT_ROWS = {
-    top = { 0, 0.19140625, 49 },
-    middle = { 0.19140625, 0.35546875, 42 },
-    bottom = { 0.35546875, 0.546875, 49 },
-}
-local FLYOUT_ONE_SLOT = {
-    { 0, 0.09765625, 0.5546875, 0.77734375, 25, 54 },
-    { 0.41796875, 0.51171875, 0.5546875, 0.77734375, 24, 54 },
-}
-
--- ItemButton's art: the quickslot frame and the quality border. WoW
--- Forever's ItemButton also rounds the icon and frame with an icon mask.
-local ITEM_ART = {
+local CLASSIC_ART = {
     normal = "Interface\\Buttons\\UI-Quickslot2",
     pushed = "Interface\\Buttons\\UI-Quickslot-Depress",
     highlight = "Interface\\Buttons\\ButtonHilight-Square",
     checked = "Interface\\Buttons\\CheckButtonHilight",
-    border = "Interface\\Common\\WhiteIconFrame",
-    mask = "Interface\\Common\\common-iconmask",
 }
+local DEFAULT_SIZE = 36
 
 local GetNumSlots = (C_Container and C_Container.GetContainerNumSlots) or _G.GetContainerNumSlots
 local GetBagItemID = (C_Container and C_Container.GetContainerItemID) or _G.GetContainerItemID
@@ -102,21 +98,13 @@ local buttons = {}
 local queued = {}
 local hookedButtons = {}
 
-local backgroundPieces = {}
-
-local function MasksIcons()
+local function IsModern()
     local client = Carpenter and Carpenter.Client
     return client and client.isMainline == true
 end
 
--- Uncommon and better get a coloured border, as in the bags.
-local function QualityColor(quality)
-    if not quality or quality < 2 then return nil end
-    if ColorManager and ColorManager.GetColorDataForBagItemQuality then
-        return ColorManager.GetColorDataForBagItemQuality(quality)
-    end
-    return (BAG_ITEM_QUALITY_COLORS and BAG_ITEM_QUALITY_COLORS[quality])
-        or (ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[quality])
+local function MenuStyle()
+    return IsModern() and MENU_STYLES.modern or MENU_STYLES.classic
 end
 
 -- =========================
@@ -367,47 +355,43 @@ end
 
 local function CreateSlotButton()
     local button = CreateFrame("Button", nil, drawer)
-    button:SetSize(SLOT_SIZE, SLOT_SIZE)
     button:RegisterForClicks("LeftButtonUp")
 
-    local icon = button:CreateTexture(nil, "BORDER")
+    local icon = button:CreateTexture(nil, "BACKGROUND")
     icon:SetAllPoints(button)
     button.Icon = icon
 
-    local border = button:CreateTexture(nil, "OVERLAY")
-    border:SetTexture(ITEM_ART.border)
-    border:SetSize(SLOT_SIZE, SLOT_SIZE)
-    border:SetPoint("CENTER", button, "CENTER", 0, 0)
-    border:Hide()
-    button.IconBorder = border
-
     local cooldown = CreateFrame("Cooldown", nil, button, "CooldownFrameTemplate")
-    cooldown:SetAllPoints(button)
     button.Cooldown = cooldown
 
     -- Lit while the trinket waits for combat to end.
-    local queuedGlow = button:CreateTexture(nil, "OVERLAY", nil, 1)
-    queuedGlow:SetTexture(ITEM_ART.checked)
+    local queuedGlow = button:CreateTexture(nil, "OVERLAY")
     queuedGlow:SetBlendMode("ADD")
-    queuedGlow:SetAllPoints(button)
     queuedGlow:Hide()
     button.QueuedGlow = queuedGlow
 
-    button:SetNormalTexture(ITEM_ART.normal)
-    local normal = button:GetNormalTexture()
-    normal:ClearAllPoints()
-    normal:SetPoint("CENTER", button, "CENTER", 0, -1)
-    normal:SetSize(64, 64)
-    button:SetPushedTexture(ITEM_ART.pushed)
-    button:SetHighlightTexture(ITEM_ART.highlight, "ADD")
-
-    if MasksIcons() and button.CreateMaskTexture and icon.AddMaskTexture then
-        local mask = button:CreateMaskTexture()
-        mask:SetTexture(ITEM_ART.mask, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
-        mask:SetAllPoints(button)
-        icon:AddMaskTexture(mask)
-        normal:AddMaskTexture(mask)
-        button:GetPushedTexture():AddMaskTexture(mask)
+    button.modernArt = IsModern() and button.SetNormalAtlas ~= nil
+    if button.modernArt then
+        -- The mask keeps its own size, centred, as in ActionButtonTemplate:
+        -- only its middle 40 of 64 pixels let the icon through.
+        if button.CreateMaskTexture and icon.AddMaskTexture then
+            local mask = button:CreateMaskTexture()
+            mask:SetAtlas(MODERN_ART.mask)
+            mask:SetPoint("CENTER", icon, "CENTER", 0, 0)
+            icon:AddMaskTexture(mask)
+            button.IconMask = mask
+        end
+        button:SetNormalAtlas(MODERN_ART.normal)
+        button:SetPushedAtlas(MODERN_ART.pushed)
+        button:SetHighlightAtlas(MODERN_ART.highlight, "ADD")
+        queuedGlow:SetAtlas(MODERN_ART.highlight)
+    else
+        button:SetNormalTexture(CLASSIC_ART.normal)
+        button:SetPushedTexture(CLASSIC_ART.pushed)
+        button:SetHighlightTexture(CLASSIC_ART.highlight, "ADD")
+        queuedGlow:SetTexture(CLASSIC_ART.checked)
+        queuedGlow:SetAllPoints(button)
+        cooldown:SetAllPoints(button)
     end
 
     button:SetScript("OnEnter", OnSlotEnter)
@@ -416,21 +400,34 @@ local function CreateSlotButton()
     return button
 end
 
+-- The frame art hangs a little past the icon, as on the bars.
+local function SizeSlotButton(button, size)
+    button:SetSize(size, size)
+    if button.modernArt then
+        local frameWidth = size * 46 / 45
+        for _, texture in ipairs({ button:GetNormalTexture(), button:GetPushedTexture(), button:GetHighlightTexture(), button.QueuedGlow }) do
+            texture:ClearAllPoints()
+            texture:SetPoint("TOPLEFT", button, "TOPLEFT", 0, 0)
+            texture:SetSize(frameWidth, size)
+        end
+        if button.IconMask then
+            button.IconMask:SetSize(size * 64 / 45, size * 64 / 45)
+        end
+        local inset = size * 3 / 45
+        button.Cooldown:ClearAllPoints()
+        button.Cooldown:SetPoint("TOPLEFT", button, "TOPLEFT", inset, -inset)
+        button.Cooldown:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", -inset, inset)
+    else
+        local normal = button:GetNormalTexture()
+        normal:ClearAllPoints()
+        normal:SetPoint("CENTER", button, "CENTER", 0, -size / 36)
+        normal:SetSize(size * 66 / 36, size * 66 / 36)
+    end
+end
+
 local function SetSlotItem(button, item, slot)
     button.item = item
     button.Icon:SetTexture(item.icon)
-    local quality
-    if GetItemInfo then
-        local _, _, itemQuality = GetItemInfo(item.link or item.itemID)
-        quality = itemQuality
-    end
-    local color = QualityColor(quality)
-    if color then
-        button.IconBorder:SetVertexColor(color.r, color.g, color.b)
-        button.IconBorder:Show()
-    else
-        button.IconBorder:Hide()
-    end
     if IsWearable(item) then
         button.Icon:SetVertexColor(1, 1, 1)
     else
@@ -446,88 +443,55 @@ local function UpdateCooldowns()
     end
 end
 
-local function BackgroundPiece(index)
-    local piece = backgroundPieces[index]
-    if not piece then
-        piece = drawer:CreateTexture(nil, "BACKGROUND")
-        piece:SetTexture(FLYOUT_ART)
-        backgroundPieces[index] = piece
+-- The menu box reaches past the drawer for its shadow and edge.
+local function CreateBackground()
+    local style = MenuStyle()
+    local background = drawer:CreateTexture(nil, "BACKGROUND", nil, 1)
+    background:SetAtlas(style.atlas)
+    background:SetPoint("TOPLEFT", drawer, "TOPLEFT", -style.outset.left, style.outset.top)
+    background:SetPoint("BOTTOMRIGHT", drawer, "BOTTOMRIGHT", style.outset.right, -style.outset.bottom)
+    if style.alpha then background:SetAlpha(style.alpha) end
+    drawer.Background = background
+    if style.fill then
+        local fill = drawer:CreateTexture(nil, "BACKGROUND", nil, 0)
+        fill:SetColorTexture(0, 0, 0, style.fill)
+        fill:SetPoint("TOPLEFT", background, "TOPLEFT", style.fillInset, -style.fillInset)
+        fill:SetPoint("BOTTOMRIGHT", background, "BOTTOMRIGHT", -style.fillInset, style.fillInset)
+        drawer.Fill = fill
     end
-    piece:Show()
-    return piece
-end
-
--- Lays the flyout background out behind a grid of slots and returns its size.
-local function LayoutBackground(columns, rows)
-    local used = 0
-    local function Place(x, y, width, height, left, right, top, bottom)
-        used = used + 1
-        local piece = BackgroundPiece(used)
-        piece:ClearAllPoints()
-        piece:SetPoint("TOPLEFT", drawer, "TOPLEFT", x, -y)
-        piece:SetSize(width, height)
-        piece:SetTexCoord(left, right, top, bottom)
-    end
-
-    local width, height = 0, 0
-    if columns == 1 and rows == 1 then
-        for _, part in ipairs(FLYOUT_ONE_SLOT) do
-            Place(width, 0, part[5], part[6], part[1], part[2], part[3], part[4])
-            width = width + part[5]
-        end
-        height = FLYOUT_ONE_SLOT[1][6]
-    else
-        local xs = { FLYOUT_COLUMNS.left }
-        for _ = 2, columns do xs[#xs + 1] = FLYOUT_COLUMNS.middle end
-        xs[#xs + 1] = FLYOUT_COLUMNS.right
-        local ys = { FLYOUT_ROWS.top }
-        for _ = 3, rows do ys[#ys + 1] = FLYOUT_ROWS.middle end
-        ys[#ys + 1] = FLYOUT_ROWS.bottom
-        for _, row in ipairs(ys) do
-            local x = 0
-            for _, column in ipairs(xs) do
-                Place(x, height, column[3], row[3], column[1], column[2], row[1], row[2])
-                x = x + column[3]
-            end
-            width = x
-            height = height + row[3]
-        end
-    end
-    for index = used + 1, #backgroundPieces do
-        backgroundPieces[index]:Hide()
-    end
-    return width, height
 end
 
 -- Opens up unless the screen's top edge is too close, then down.
-local function FitsAbove(owner, screenHeight)
+local function FitsAbove(owner, height)
     local top = owner:GetTop()
     local screenTop = UIParent:GetTop()
     if not top or not screenTop then return true end
-    return top * owner:GetEffectiveScale() + screenHeight <= screenTop * UIParent:GetEffectiveScale()
+    return (top + height) * owner:GetEffectiveScale() <= screenTop * UIParent:GetEffectiveScale()
 end
 
 local function Layout(owner, slot, items)
-    -- Slots as big as the action button, whatever bar it's on.
-    local ownerWidth = owner:GetWidth()
-    if not ownerWidth or ownerWidth <= 0 then ownerWidth = SLOT_SIZE end
-    local scale = owner:GetEffectiveScale() * ownerWidth / SLOT_SIZE
-    drawer:SetScale(scale / UIParent:GetEffectiveScale())
+    -- The drawer takes the button's own size and scale, whatever bar it's on.
+    drawer:SetScale(owner:GetEffectiveScale() / UIParent:GetEffectiveScale())
+    local size = owner:GetWidth()
+    if not size or size <= 0 then size = DEFAULT_SIZE end
+    local gap = math.max(2, math.floor(size / 10 + 0.5))
+    local inset = MenuStyle().inset
 
     local count = #items
-    local rows = math.min(count, MAX_ROWS)
     local columns = math.ceil(count / MAX_ROWS)
-    local width, height = LayoutBackground(columns, rows)
+    local rows = math.min(count, MAX_ROWS)
+    local width = columns * size + (columns - 1) * gap + inset.left + inset.right
+    local height = rows * size + (rows - 1) * gap + inset.top + inset.bottom
     drawer:SetSize(width, height)
 
-    -- The first slot sits right over the button, nearest to it.
-    local up = FitsAbove(owner, height * scale)
+    -- The first trinket sits right over the button, nearest to it.
+    local up = FitsAbove(owner, height)
     drawer.up = up
     drawer:ClearAllPoints()
     if up then
-        drawer:SetPoint("BOTTOMLEFT", owner, "TOPLEFT", -SLOT_LEFT, 0)
+        drawer:SetPoint("BOTTOMLEFT", owner, "TOPLEFT", -inset.left, 0)
     else
-        drawer:SetPoint("TOPLEFT", owner, "BOTTOMLEFT", -SLOT_LEFT, 0)
+        drawer:SetPoint("TOPLEFT", owner, "BOTTOMLEFT", -inset.left, 0)
     end
 
     for index, item in ipairs(items) do
@@ -536,11 +500,16 @@ local function Layout(owner, slot, items)
             button = CreateSlotButton()
             buttons[index] = button
         end
-        local column = math.floor((index - 1) / rows)
-        local fromOwner = (index - 1) % rows
-        local row = up and (rows - 1 - fromOwner) or fromOwner
+        SizeSlotButton(button, size)
+        local column = math.floor((index - 1) / MAX_ROWS)
+        local row = (index - 1) % MAX_ROWS
+        local x = inset.left + column * (size + gap)
         button:ClearAllPoints()
-        button:SetPoint("TOPLEFT", drawer, "TOPLEFT", SLOT_LEFT + column * SLOT_PITCH_X, -(SLOT_TOP + row * SLOT_PITCH_Y))
+        if up then
+            button:SetPoint("BOTTOMLEFT", drawer, "BOTTOMLEFT", x, inset.bottom + row * (size + gap))
+        else
+            button:SetPoint("TOPLEFT", drawer, "TOPLEFT", x, -(inset.top + row * (size + gap)))
+        end
         SetSlotItem(button, item, slot)
         button:Show()
     end
@@ -579,6 +548,7 @@ local function EnsureDrawer()
     drawer:SetFrameStrata("DIALOG")
     drawer:SetClampedToScreen(true)
     drawer:EnableMouse(true)
+    CreateBackground()
     drawer:SetScript("OnUpdate", OnDrawerUpdate)
     drawer:SetScript("OnEvent", OnDrawerEvent)
     drawer:SetScript("OnShow", function(self)
