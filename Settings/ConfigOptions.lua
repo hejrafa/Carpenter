@@ -108,13 +108,14 @@ function Options.Create(context)
                     key = "procGlowEnabled",
                     label = L.OPTION_PROC_GLOW or "Proc Glow",
                     description = Description("DESC_PROC_GLOW"),
-                    image = GetSettingsImage("actionbar.png"),
+                    image = GetSettingsImage("actionbar.png", "procglow.png"),
                 },
                 {
                     key = "trinketDrawerEnabled",
                     label = L.OPTION_TRINKET_DRAWER or "Trinket Drawer",
                     description = Description("DESC_TRINKET_DRAWER"),
                     sideLogic = ShowTrinketDrawerPreviews,
+                    image = GetSettingsImage(nil, "trinketdrawer.png"),
                 },
                 {
                     key = "hideStanceBarEnabled",
