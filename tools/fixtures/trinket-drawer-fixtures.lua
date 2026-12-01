@@ -29,6 +29,7 @@ local function Texture(owner)
     function texture:SetAtlas(atlas) self.atlas = atlas; self.file = nil end
     function texture:SetColorTexture(...) self.colorTexture = { ... } end
     function texture:SetAlpha(alpha) self.alpha = alpha end
+    function texture:SetDesaturated(desaturated) self.desaturated = desaturated end
     function texture:SetVertexColor(r, g, b, a) self.color = { r, g, b, a } end
     function texture:SetTexCoord(...) self.coords = { ... } end
     function texture:SetBlendMode(mode) self.blend = mode end
@@ -67,6 +68,14 @@ CreateFrame = function(frameType, frameName, parent, template)
         return Texture(self)
     end
     function frame:SetClampedToScreen(clamped) self.clamped = clamped end
+    function frame:RegisterForDrag(...) self.drags = { ... } end
+    function frame:SetMovable(movable) self.movable = movable end
+    function frame:StartMoving()
+        if not self.movable then error("frame is not movable") end
+        self.moving = true
+    end
+    function frame:StopMovingOrSizing() self.moving = false end
+    function frame:Raise() self.raised = true end
     function frame:SetAllPoints(target) self.points = { { "ALL", target } } end
     function frame:RegisterForClicks(...) self.clicks = { ... } end
     function frame:SetNormalTexture(file) StateTexture(self, "normalTexture", file) end
@@ -173,6 +182,9 @@ function UnitIsDeadOrGhost() return dead end
 function UnitLevel() return 20 end
 function IsLoggedIn() return true end
 function HandleModifiedItemClick() return false end
+local altDown = false
+function IsAltKeyDown() return altDown end
+CarpenterDB = {}
 
 local tooltip = { shown = false }
 function tooltip:SetOwner(owner, anchor) self.owner, self.anchor = owner, anchor end
@@ -475,6 +487,107 @@ cursor = nil
 bags = { [0] = { size = 1, [1] = SWORD } }
 Hover(trinketButton)
 expect(drawer:IsShown(), false, "an empty drawer stays shut")
+ResetGame()
+
+-- =========================
+-- Reordering and hiding
+-- =========================
+local function ShownIDs()
+    local ids = {}
+    for _, button in ipairs(Drawer.Buttons) do
+        if button:IsShown() then ids[#ids + 1] = button.item.itemID end
+    end
+    return table.concat(ids, ",")
+end
+local A, B, C = tostring(TRINKET_A), tostring(TRINKET_B), tostring(TRINKET_C)
+
+Hover(trinketButton)
+expect(ShownIDs(), A .. "," .. B .. "," .. C, "bag order to start")
+local first = Drawer.Buttons[1]
+assertTrue(first.drags and first.drags[1] == "LeftButton", "trinkets can be dragged")
+expect(first.clicks[2], "RightButtonUp", "and right-clicked")
+
+-- Drag the first trinket onto the third.
+first:GetScript("OnDragStart")(first)
+expect(first.moving, true, "the dragged trinket follows the mouse")
+drawer.mouseOver, trinketButton.mouseOver = false, false
+drawer:GetScript("OnUpdate")(drawer, 1)
+expect(drawer:IsShown(), true, "the drawer stays open while dragging, wherever the mouse goes")
+Hover(spellButton)
+expect(drawer:IsShown(), true, "even over another action button")
+spellButton.mouseOver = false
+Drawer.Buttons[3].mouseOver = true
+first:GetScript("OnDragStop")(first)
+Drawer.Buttons[3].mouseOver = false
+expect(first.moving, false, "dropped")
+expect(ShownIDs(), B .. "," .. C .. "," .. A, "it takes the third place")
+expect(table.concat(CarpenterDB.trinketDrawerOrder, ","), B .. "," .. C .. "," .. A, "and the order is saved")
+
+-- Dropping it in empty space puts it back.
+local second = Drawer.Buttons[2]
+second:GetScript("OnDragStart")(second)
+second:GetScript("OnDragStop")(second)
+expect(ShownIDs(), B .. "," .. C .. "," .. A, "a drop on nothing changes nothing")
+
+-- The saved order holds across openings, a new trinket goes last, and a
+-- trinket you've stopped carrying keeps its place.
+Drawer.Close()
+bags[1][2] = WORN_14
+Hover(trinketButton)
+expect(ShownIDs(), B .. "," .. C .. "," .. A .. "," .. WORN_14, "a trinket without a place comes last")
+bags[1][2] = nil
+local saved = CarpenterDB.trinketDrawerOrder
+Drawer.Buttons[1]:GetScript("OnDragStart")(Drawer.Buttons[1])
+Drawer.Buttons[2].mouseOver = true
+Drawer.Buttons[1]:GetScript("OnDragStop")(Drawer.Buttons[1])
+Drawer.Buttons[2].mouseOver = false
+expect(ShownIDs(), C .. "," .. B .. "," .. A, "swapping the first two")
+expect(table.concat(CarpenterDB.trinketDrawerOrder, ","), C .. "," .. B .. "," .. A .. "," .. WORN_14, "keeps the absent trinket's place after them")
+
+-- Right-click hides a trinket.
+local function ButtonFor(itemID)
+    for _, button in ipairs(Drawer.Buttons) do
+        if button:IsShown() and button.item.itemID == itemID then return button end
+    end
+end
+ButtonFor(TRINKET_B):GetScript("OnClick")(ButtonFor(TRINKET_B), "RightButton")
+expect(ShownIDs(), C .. "," .. A, "right-click hides it")
+expect(CarpenterDB.trinketDrawerHidden[TRINKET_B], true, "and remembers it")
+expect(#equips, 0, "without equipping anything")
+
+-- Alt shows hidden ones, greyed out; right-click brings one back.
+altDown = true
+Drawer.OnModifierChanged()
+expect(ShownIDs(), C .. "," .. B .. "," .. A, "holding Alt shows the hidden trinket in its place")
+local hiddenButton = ButtonFor(TRINKET_B)
+expect(hiddenButton.alpha, 0.5, "faded")
+expect(hiddenButton.Icon.desaturated, true, "and grey")
+expect(ButtonFor(TRINKET_C).alpha, 1, "the others look as usual")
+hiddenButton:GetScript("OnClick")(hiddenButton, "RightButton")
+expect(CarpenterDB.trinketDrawerHidden[TRINKET_B], nil, "right-click brings it back")
+altDown = false
+Drawer.OnModifierChanged()
+expect(ShownIDs(), C .. "," .. B .. "," .. A, "and it stays when Alt is let go")
+expect(ButtonFor(TRINKET_B).alpha, 1, "looking as usual")
+
+-- With everything hidden, Alt over the button still opens the drawer.
+for _, itemID in ipairs({ TRINKET_A, TRINKET_B, TRINKET_C }) do
+    CarpenterDB.trinketDrawerHidden[itemID] = true
+end
+Drawer.Refresh()
+expect(drawer:IsShown(), false, "nothing left to show: the drawer closes")
+Hover(trinketButton)
+expect(drawer:IsShown(), false, "and hovering opens nothing")
+altDown = true
+Drawer.OnModifierChanged()
+expect(drawer:IsShown(), true, "holding Alt over the button opens it with the hidden trinkets")
+expect(ShownIDs(), C .. "," .. B .. "," .. A, "all of them")
+altDown = false
+trinketButton.mouseOver = false
+Drawer.Close()
+Drawer.OnModifierChanged()
+expect(drawer:IsShown(), false, "Alt away from the button opens nothing")
+CarpenterDB.trinketDrawerOrder, CarpenterDB.trinketDrawerHidden = nil, nil
 ResetGame()
 
 -- Near the top of the screen it opens downward.

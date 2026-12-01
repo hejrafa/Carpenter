@@ -2,7 +2,9 @@
 -- Swaps trinkets from the action bar. Two macros use the top and bottom
 -- trinket slots (13 and 14), so a click or keybind uses whatever is worn
 -- there. Hovering one on an action bar opens a drawer above the button with
--- the trinkets in your bags; clicking one equips it in that slot.
+-- the trinkets in your bags; clicking one equips it in that slot. Drag a
+-- trinket to reorder the drawer, right-click it to hide it, and hold Alt to
+-- see hidden ones (right-click brings one back).
 --
 -- Any macro whose /use line names slot 13 or 14 opens the drawer, so macros
 -- of your own work too. The drawer is a column of buttons in the action
@@ -47,9 +49,9 @@ local LEAVE_DELAY = 0.2
 TrinketDrawer.MaxRows = MAX_ROWS
 TrinketDrawer.LeaveDelay = LEAVE_DELAY
 
--- A little smaller than the bar's own buttons, close together, and a short
--- step up from the button they open from.
-local SCALE = 0.8
+-- As big as the bar's own buttons, close together, and a short step up from
+-- the button they open from.
+local SCALE = 1
 local GAP = 2
 local SPACING = 4
 TrinketDrawer.Scale = SCALE
@@ -86,6 +88,10 @@ local drawer
 local buttons = {}
 local queued = {}
 local hookedButtons = {}
+local dragging
+-- The trinket macro button under the mouse, so holding Alt there opens a
+-- drawer whose trinkets are all hidden.
+local hoverOwner, hoverSlot
 
 local function IsModern()
     local client = Carpenter and Carpenter.Client
@@ -200,6 +206,48 @@ function TrinketDrawer.CollectTrinkets()
             end
         end
     end
+    return items
+end
+
+-- Saved for the account, by item: the order you dragged trinkets into, and
+-- the ones you hid.
+local function SavedState(key)
+    if type(CarpenterDB) ~= "table" then return {} end
+    if type(CarpenterDB[key]) ~= "table" then CarpenterDB[key] = {} end
+    return CarpenterDB[key]
+end
+
+local function SavedOrder() return SavedState("trinketDrawerOrder") end
+local function SavedHidden() return SavedState("trinketDrawerHidden") end
+
+local function ShowsHidden()
+    return type(IsAltKeyDown) == "function" and IsAltKeyDown() == true
+end
+
+-- The drawer's trinkets: in the order you gave them, the rest in bag order
+-- after. Hidden ones only while Alt is held.
+function TrinketDrawer.DrawerItems()
+    local showHidden = ShowsHidden()
+    local hidden = SavedHidden()
+    local rank = {}
+    for index, itemID in ipairs(SavedOrder()) do
+        if rank[itemID] == nil then rank[itemID] = index end
+    end
+    local items = {}
+    for index, item in ipairs(TrinketDrawer.CollectTrinkets()) do
+        item.hidden = hidden[item.itemID] == true
+        item.bagOrder = index
+        if showHidden or not item.hidden then items[#items + 1] = item end
+    end
+    table.sort(items, function(a, b)
+        local rankA, rankB = rank[a.itemID], rank[b.itemID]
+        if rankA ~= rankB then
+            if not rankA then return false end
+            if not rankB then return true end
+            return rankA < rankB
+        end
+        return a.bagOrder < b.bagOrder
+    end)
     return items
 end
 
@@ -330,17 +378,70 @@ local function OnSlotLeave()
     if GameTooltip then GameTooltip:Hide() end
 end
 
-local function OnSlotClick(button)
+-- Moves the trinket at one place in the drawer to another and keeps that
+-- order, followed by the saved order of trinkets not in the bags now.
+function TrinketDrawer.Move(from, to)
+    local items = drawer and drawer.items
+    if not items or not items[from] or not items[to] or from == to then return end
+    table.insert(items, to, table.remove(items, from))
+    local order, seen = {}, {}
+    local function Add(itemID)
+        if itemID and not seen[itemID] then
+            seen[itemID] = true
+            order[#order + 1] = itemID
+        end
+    end
+    for _, item in ipairs(items) do Add(item.itemID) end
+    for _, itemID in ipairs(SavedOrder()) do Add(itemID) end
+    if type(CarpenterDB) == "table" then CarpenterDB.trinketDrawerOrder = order end
+end
+
+function TrinketDrawer.ToggleHidden(item)
+    if not item then return end
+    local hidden = SavedHidden()
+    hidden[item.itemID] = (not hidden[item.itemID]) or nil
+    if Refresh then Refresh() end
+end
+
+local function OnSlotClick(button, mouseButton)
     local item = button.item
     if not item or not drawer or not drawer.slot then return end
+    -- Right-click hides it, or brings a hidden one back.
+    if mouseButton == "RightButton" then
+        TrinketDrawer.ToggleHidden(item)
+        return
+    end
     -- Shift-click links it, as in the bags.
     if item.link and type(HandleModifiedItemClick) == "function" and HandleModifiedItemClick(item.link) then return end
     TrinketDrawer.Pick(drawer.slot, item)
 end
 
+-- Dragging a trinket carries it along; dropping it on another takes that
+-- one's place.
+local function OnSlotDragStart(button)
+    if not button.item then return end
+    dragging = button
+    if GameTooltip then GameTooltip:Hide() end
+    if button.Raise then button:Raise() end
+    button:StartMoving()
+end
+
+local function OnSlotDragStop(button)
+    button:StopMovingOrSizing()
+    dragging = nil
+    local target
+    for index, other in ipairs(buttons) do
+        if other ~= button and other:IsShown() and other:IsMouseOver() then target = index end
+    end
+    if target and button.index then TrinketDrawer.Move(button.index, target) end
+    if Refresh then Refresh() end
+end
+
 local function CreateSlotButton()
     local button = CreateFrame("Button", nil, drawer)
-    button:RegisterForClicks("LeftButtonUp")
+    button:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    button:RegisterForDrag("LeftButton")
+    button:SetMovable(true)
 
     local icon = button:CreateTexture(nil, "BACKGROUND")
     icon:SetAllPoints(button)
@@ -382,6 +483,8 @@ local function CreateSlotButton()
     button:SetScript("OnEnter", OnSlotEnter)
     button:SetScript("OnLeave", OnSlotLeave)
     button:SetScript("OnClick", OnSlotClick)
+    button:SetScript("OnDragStart", OnSlotDragStart)
+    button:SetScript("OnDragStop", OnSlotDragStop)
     return button
 end
 
@@ -413,6 +516,9 @@ end
 local function SetSlotItem(button, item, slot)
     button.item = item
     button.Icon:SetTexture(item.icon)
+    -- A hidden trinket, shown while Alt is held, is greyed out.
+    if button.Icon.SetDesaturated then button.Icon:SetDesaturated(item.hidden == true) end
+    button:SetAlpha(item.hidden and 0.5 or 1)
     if IsWearable(item) then
         button.Icon:SetVertexColor(1, 1, 1)
     else
@@ -460,12 +566,14 @@ local function Layout(owner, slot, items)
         drawer:SetPoint("TOP", owner, "BOTTOM", 0, 0)
     end
 
+    drawer.items = items
     for index, item in ipairs(items) do
         local button = buttons[index]
         if not button then
             button = CreateSlotButton()
             buttons[index] = button
         end
+        button.index = index
         SizeSlotButton(button, size)
         local column = math.floor((index - 1) / MAX_ROWS)
         local row = (index - 1) % MAX_ROWS
@@ -492,7 +600,7 @@ local function OnDrawerUpdate(self, elapsed)
         TrinketDrawer.Close()
         return
     end
-    if self:IsMouseOver() or owner:IsMouseOver() then
+    if dragging or self:IsMouseOver() or owner:IsMouseOver() then
         self.away = 0
         return
     end
@@ -535,7 +643,7 @@ function TrinketDrawer.Open(owner, slot)
     if not active or not owner or not slot then return end
     -- Not while something is being dragged onto the bars.
     if type(GetCursorInfo) == "function" and GetCursorInfo() then return end
-    local items = TrinketDrawer.CollectTrinkets()
+    local items = TrinketDrawer.DrawerItems()
     if #items == 0 then
         TrinketDrawer.Close()
         return
@@ -547,12 +655,17 @@ function TrinketDrawer.Open(owner, slot)
 end
 
 function TrinketDrawer.Close()
+    if dragging then
+        dragging:StopMovingOrSizing()
+        dragging = nil
+    end
     if drawer and drawer:IsShown() then drawer:Hide() end
 end
 
--- After a swap or a bag change, while the drawer is open.
+-- After a swap, a bag change or a new order, while the drawer is open; not
+-- while a trinket is being dragged.
 Refresh = function()
-    if not drawer or not drawer:IsShown() then return end
+    if dragging or not drawer or not drawer:IsShown() then return end
     TrinketDrawer.Open(drawer.owner, drawer.slot)
 end
 TrinketDrawer.Refresh = Refresh
@@ -561,12 +674,24 @@ TrinketDrawer.Refresh = Refresh
 -- Action buttons
 -- =========================
 local function OnActionButtonEnter(button)
-    if not active then return end
+    if not active or dragging then return end
     local slot = TrinketDrawer.SlotForButton(button)
+    hoverOwner, hoverSlot = slot and button or nil, slot
     if slot then
         TrinketDrawer.Open(button, slot)
     elseif drawer and drawer:IsShown() and drawer.owner ~= button then
         TrinketDrawer.Close()
+    end
+end
+
+-- Alt shows the hidden trinkets in an open drawer, or opens one over the
+-- button under the mouse.
+function TrinketDrawer.OnModifierChanged()
+    if not active then return end
+    if drawer and drawer:IsShown() then
+        Refresh()
+    elseif hoverOwner and hoverOwner:IsVisible() and hoverOwner:IsMouseOver() then
+        TrinketDrawer.Open(hoverOwner, hoverSlot)
     end
 end
 
@@ -591,7 +716,11 @@ end
 -- Feature
 -- =========================
 local eventFrame = CreateFrame("Frame")
-eventFrame:SetScript("OnEvent", function()
+eventFrame:SetScript("OnEvent", function(_, event)
+    if event == "MODIFIER_STATE_CHANGED" then
+        TrinketDrawer.OnModifierChanged()
+        return
+    end
     TrinketDrawer.HookActionButtons()
     -- Account macros load with the world; creating one before would make a
     -- second copy.
@@ -603,6 +732,7 @@ local feature = {}
 function feature:Enable()
     active = true
     eventFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
+    eventFrame:RegisterEvent("MODIFIER_STATE_CHANGED")
     if IsLoggedIn and IsLoggedIn() then
         TrinketDrawer.HookActionButtons()
         Carpenter:Defer("TrinketDrawer:macros", 0.5, TrinketDrawer.CreateMacros)
@@ -615,6 +745,7 @@ function feature:Disable()
     waitFrame:UnregisterAllEvents()
     Carpenter:CancelAfterCombat("TrinketDrawerMacros")
     queued = {}
+    hoverOwner, hoverSlot = nil, nil
     TrinketDrawer.Close()
 end
 

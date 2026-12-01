@@ -30,6 +30,8 @@ local stateKeys = {
     foreverDefaultsResetVersion = true,
     noObjectiveQuestWatches = true,
     smartMacroLastItems = true,
+    trinketDrawerHidden = true,
+    trinketDrawerOrder = true,
 }
 
 -- Kept in defaults/settings definitions for history, but currently hidden by
