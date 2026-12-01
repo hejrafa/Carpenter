@@ -4,7 +4,8 @@
 -- there. Hovering one on an action bar opens a drawer above the button with
 -- the trinkets in your bags; clicking one equips it in that slot. Drag a
 -- trinket to reorder the drawer, right-click it to hide it, and hold Shift to
--- see hidden ones (right-click brings one back).
+-- see hidden ones (right-click brings one back). Each slot keeps its own
+-- order and hidden trinkets.
 --
 -- Any macro whose /use line names slot 13 or 14 opens the drawer, so macros
 -- of your own work too. The drawer is a column of buttons in the action
@@ -216,28 +217,37 @@ function TrinketDrawer.CollectTrinkets()
     return items
 end
 
--- Saved for the account, by item: the order you dragged trinkets into, and
--- the ones you hid.
-local function SavedState(key)
-    if type(CarpenterDB) ~= "table" then return {} end
-    if type(CarpenterDB[key]) ~= "table" then CarpenterDB[key] = {} end
-    return CarpenterDB[key]
+-- Saved for the account, for each trinket slot on its own and by item: the
+-- order you dragged trinkets into, and the ones you hid.
+local function SlotState(slot)
+    if type(CarpenterDB) ~= "table" then return { order = {}, hidden = {} } end
+    local slots = CarpenterDB.trinketDrawerSlots
+    if type(slots) ~= "table" then
+        slots = {}
+        CarpenterDB.trinketDrawerSlots = slots
+    end
+    local state = slots[slot]
+    if type(state) ~= "table" then
+        state = {}
+        slots[slot] = state
+    end
+    if type(state.order) ~= "table" then state.order = {} end
+    if type(state.hidden) ~= "table" then state.hidden = {} end
+    return state
 end
-
-local function SavedOrder() return SavedState("trinketDrawerOrder") end
-local function SavedHidden() return SavedState("trinketDrawerHidden") end
 
 local function ShowsHidden()
     return type(IsShiftKeyDown) == "function" and IsShiftKeyDown() == true
 end
 
--- The drawer's trinkets: in the order you gave them, the rest in bag order
--- after. Hidden ones only while Shift is held.
-function TrinketDrawer.DrawerItems()
+-- A slot's drawer: its trinkets in the order you gave them there, the rest
+-- in bag order after. Hidden ones only while Shift is held.
+function TrinketDrawer.DrawerItems(slot)
     local showHidden = ShowsHidden()
-    local hidden = SavedHidden()
+    local state = SlotState(slot)
+    local hidden = state.hidden
     local rank = {}
-    for index, itemID in ipairs(SavedOrder()) do
+    for index, itemID in ipairs(state.order) do
         if rank[itemID] == nil then rank[itemID] = index end
     end
     local items = {}
@@ -403,10 +413,12 @@ local function OnSlotLeave()
 end
 
 -- Moves the trinket at one place in the drawer to another and keeps that
--- order, followed by the saved order of trinkets not in the bags now.
+-- order for the drawer's slot, followed by the saved order of trinkets not
+-- in the bags now.
 function TrinketDrawer.Move(from, to)
     local items = drawer and drawer.items
-    if not items or not items[from] or not items[to] or from == to then return end
+    if not items or not items[from] or not items[to] or from == to or not drawer.slot then return end
+    local state = SlotState(drawer.slot)
     table.insert(items, to, table.remove(items, from))
     local order, seen = {}, {}
     local function Add(itemID)
@@ -416,13 +428,14 @@ function TrinketDrawer.Move(from, to)
         end
     end
     for _, item in ipairs(items) do Add(item.itemID) end
-    for _, itemID in ipairs(SavedOrder()) do Add(itemID) end
-    if type(CarpenterDB) == "table" then CarpenterDB.trinketDrawerOrder = order end
+    for _, itemID in ipairs(state.order) do Add(itemID) end
+    state.order = order
 end
 
+-- Hides a trinket from the open drawer's slot, or brings it back there.
 function TrinketDrawer.ToggleHidden(item)
-    if not item then return end
-    local hidden = SavedHidden()
+    if not item or not drawer or not drawer.slot then return end
+    local hidden = SlotState(drawer.slot).hidden
     hidden[item.itemID] = (not hidden[item.itemID]) or nil
     if Refresh then Refresh() end
 end
@@ -770,7 +783,7 @@ function TrinketDrawer.Open(owner, slot)
     if not active or not owner or not slot then return end
     -- Not while something is being dragged onto the bars.
     if type(GetCursorInfo) == "function" and GetCursorInfo() then return end
-    local items = TrinketDrawer.DrawerItems()
+    local items = TrinketDrawer.DrawerItems(slot)
     if #items == 0 then
         TrinketDrawer.Close()
         return

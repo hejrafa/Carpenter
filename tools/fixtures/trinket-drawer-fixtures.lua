@@ -578,7 +578,8 @@ expect(first.targetY, SLOT3, "and settles into the third place")
 assertTrue(first.posY ~= SLOT3, "from where it was dropped")
 Settle()
 expect(first.posY, SLOT3, "until it arrives")
-expect(table.concat(CarpenterDB.trinketDrawerOrder, ","), B .. "," .. C .. "," .. A, "and the order is saved")
+local function Saved(slot) return CarpenterDB.trinketDrawerSlots[slot] end
+expect(table.concat(Saved(13).order, ","), B .. "," .. C .. "," .. A, "and the order is saved for slot 13")
 
 -- Dropping it far from the drawer puts it back.
 local second = Drawer.Buttons[2]
@@ -598,7 +599,7 @@ local leader = Drawer.Buttons[1]
 DragTo(leader, 2)
 Drop(leader)
 expect(ShownIDs(), C .. "," .. B .. "," .. A, "swapping the first two")
-expect(table.concat(CarpenterDB.trinketDrawerOrder, ","), C .. "," .. B .. "," .. A .. "," .. WORN_14, "keeps the absent trinket's place after them")
+expect(table.concat(Saved(13).order, ","), C .. "," .. B .. "," .. A .. "," .. WORN_14, "keeps the absent trinket's place after them")
 
 -- Tooltips sit beside the drawer, on the side facing the screen's middle.
 local hovered = Drawer.Buttons[2]
@@ -621,7 +622,7 @@ local function ButtonFor(itemID)
 end
 ButtonFor(TRINKET_B):GetScript("OnClick")(ButtonFor(TRINKET_B), "RightButton")
 expect(ShownIDs(), C .. "," .. A, "right-click hides it")
-expect(CarpenterDB.trinketDrawerHidden[TRINKET_B], true, "and remembers it")
+expect(Saved(13).hidden[TRINKET_B], true, "and remembers it for slot 13")
 expect(#equips, 0, "without equipping anything")
 
 -- Shift shows hidden ones, greyed out; right-click brings one back.
@@ -633,7 +634,7 @@ expect(hiddenButton.alpha, 0.5, "faded")
 expect(hiddenButton.Icon.desaturated, true, "and grey")
 expect(ButtonFor(TRINKET_C).alpha, 1, "the others look as usual")
 hiddenButton:GetScript("OnClick")(hiddenButton, "RightButton")
-expect(CarpenterDB.trinketDrawerHidden[TRINKET_B], nil, "right-click brings it back")
+expect(Saved(13).hidden[TRINKET_B], nil, "right-click brings it back")
 shiftDown = false
 Drawer.OnModifierChanged()
 expect(ShownIDs(), C .. "," .. B .. "," .. A, "and it stays when Shift is let go")
@@ -641,7 +642,7 @@ expect(ButtonFor(TRINKET_B).alpha, 1, "looking as usual")
 
 -- With everything hidden, Shift over the button still opens the drawer.
 for _, itemID in ipairs({ TRINKET_A, TRINKET_B, TRINKET_C }) do
-    CarpenterDB.trinketDrawerHidden[itemID] = true
+    Saved(13).hidden[itemID] = true
 end
 Drawer.Refresh()
 expect(drawer:IsShown(), false, "nothing left to show: the drawer closes")
@@ -656,7 +657,24 @@ trinketButton.mouseOver = false
 Drawer.Close()
 Drawer.OnModifierChanged()
 expect(drawer:IsShown(), false, "Shift away from the button opens nothing")
-CarpenterDB.trinketDrawerOrder, CarpenterDB.trinketDrawerHidden = nil, nil
+
+-- Slot 14 keeps its own order and hidden trinkets.
+Hover(ownMacroButton)
+expect(drawer.slot, 14, "the slot 14 drawer")
+expect(ShownIDs(), A .. "," .. B .. "," .. C, "untouched by slot 13: bag order, nothing hidden")
+ButtonFor(TRINKET_A):GetScript("OnClick")(ButtonFor(TRINKET_A), "RightButton")
+expect(ShownIDs(), B .. "," .. C, "hiding one on slot 14")
+expect(Saved(14).hidden[TRINKET_A], true, "is saved for slot 14")
+local lead14 = Drawer.Buttons[1]
+DragTo(lead14, 2)
+Drop(lead14)
+expect(ShownIDs(), C .. "," .. B, "and reordering there")
+expect(table.concat(Saved(14).order, ","), C .. "," .. B, "is saved for slot 14")
+expect(Saved(13).hidden[TRINKET_A], true, "slot 13 keeps its own hidden trinkets")
+expect(table.concat(Saved(13).order, ","), C .. "," .. B .. "," .. A .. "," .. WORN_14, "and its own order")
+ownMacroButton.mouseOver = false
+Drawer.Close()
+CarpenterDB.trinketDrawerSlots = nil
 ResetGame()
 
 -- Near the top of the screen it opens downward.
@@ -726,6 +744,34 @@ expect(classic.normalTexture.width, 66, "at the size Classic's bars draw it")
 expect(classic.highlightTexture.blend, "ADD", "with an added highlight")
 expect(#classic.Icon.masks, 0, "and no mask")
 expect(classicNs.Private.TrinketDrawer.Drawer.scale, 0.6 / 0.8 * Drawer.Scale, "a little smaller than Classic's buttons too")
+
+-- =========================
+-- Upgrading the shared lists
+-- =========================
+do
+    local savedCarpenter = Carpenter
+    SlashCmdList = SlashCmdList or {}
+    floor = floor or math.floor
+    Carpenter = { Client = { isClassic = true, isVanilla = true } }
+    CarpenterDB = {
+        trinketDrawerOrder = { TRINKET_B, TRINKET_A },
+        trinketDrawerHidden = { [TRINKET_C] = true },
+    }
+    assert(loadfile(repo .. "/Core/Carpenter.lua"))("Carpenter", { Private = {} })
+    Carpenter_InitializeSettings()
+    local slots = CarpenterDB.trinketDrawerSlots
+    for _, slot in ipairs({ 13, 14 }) do
+        expect(table.concat(slots[slot].order, ","), TRINKET_B .. "," .. TRINKET_A, "slot " .. slot .. " starts from the shared order")
+        expect(slots[slot].hidden[TRINKET_C], true, "and the shared hidden trinkets")
+    end
+    slots[13].order[1] = TRINKET_C
+    expect(slots[14].order[1], TRINKET_B, "as copies of their own")
+    expect(CarpenterDB.trinketDrawerOrder, nil, "the shared order is gone")
+    expect(CarpenterDB.trinketDrawerHidden, nil, "and so is the shared hidden list")
+    Carpenter_InitializeSettings()
+    expect(slots[13].order[1], TRINKET_C, "a later load leaves the slots alone")
+    Carpenter = savedCarpenter
+end
 
 -- =========================
 -- Wiring

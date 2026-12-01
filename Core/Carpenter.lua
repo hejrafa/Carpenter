@@ -428,6 +428,27 @@ function Carpenter_InitializeSettings()
     -- its setting and its test log are gone.
     CarpenterDB.writMapMarkersEnabled = nil
     CarpenterDB.writMapMarkersProbeLog = nil
+    -- Before release, the Trinket Drawer kept one order and one hidden list
+    -- for both trinket slots. Each slot starts from that shared list.
+    local oldOrder, oldHidden = CarpenterDB.trinketDrawerOrder, CarpenterDB.trinketDrawerHidden
+    if type(oldOrder) == "table" or type(oldHidden) == "table" then
+        local slots = type(CarpenterDB.trinketDrawerSlots) == "table" and CarpenterDB.trinketDrawerSlots or {}
+        for _, slot in ipairs({ 13, 14 }) do
+            if type(slots[slot]) ~= "table" then
+                local order, hidden = {}, {}
+                if type(oldOrder) == "table" then
+                    for index, itemID in ipairs(oldOrder) do order[index] = itemID end
+                end
+                if type(oldHidden) == "table" then
+                    for itemID, value in pairs(oldHidden) do hidden[itemID] = value end
+                end
+                slots[slot] = { order = order, hidden = hidden }
+            end
+        end
+        CarpenterDB.trinketDrawerSlots = slots
+    end
+    CarpenterDB.trinketDrawerOrder = nil
+    CarpenterDB.trinketDrawerHidden = nil
 
     if CarpenterDB and Carpenter.Client and Carpenter.Client.isMainline and
         CarpenterDB.hideUnitFrameCombatTextEnabled == true and

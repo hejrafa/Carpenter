@@ -30,8 +30,7 @@ local stateKeys = {
     foreverDefaultsResetVersion = true,
     noObjectiveQuestWatches = true,
     smartMacroLastItems = true,
-    trinketDrawerHidden = true,
-    trinketDrawerOrder = true,
+    trinketDrawerSlots = true,
 }
 
 -- Kept in defaults/settings definitions for history, but currently hidden by
@@ -58,6 +57,8 @@ local removedOptionKeys = {
     raidTargetIconAlignedEnabled = true,
     settingsPresetBackup = true, -- the removed keybinds checkbox's backup, cleared the same way
     targetHealthPercentEnabled = true,
+    trinketDrawerHidden = true, -- shared by both slots before release; moved per slot the same way
+    trinketDrawerOrder = true, -- shared by both slots before release; moved per slot the same way
     writMapMarkersEnabled = true,
     writMapMarkersProbeLog = true, -- a debug log, not a setting, but cleared the same way
 }
