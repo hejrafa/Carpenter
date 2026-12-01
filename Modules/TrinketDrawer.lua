@@ -5,11 +5,11 @@
 -- the trinkets in your bags; clicking one equips it in that slot.
 --
 -- Any macro whose /use line names slot 13 or 14 opens the drawer, so macros
--- of your own work too. The drawer is the game's menu box holding buttons in
--- the action bar's own frame, but it is Carpenter's own frame: the action
--- buttons only get an OnEnter hook, and nothing is written to them. The game
--- refuses gear swaps in combat and while dead, so a pick made then waits and
--- goes on as soon as it can.
+-- of your own work too. The drawer is a column of buttons in the action
+-- bar's own frame, but it is Carpenter's own frame: the action buttons only
+-- get an OnEnter hook, and nothing is written to them. The game refuses gear
+-- swaps in combat and while dead, so a pick made then waits and goes on as
+-- soon as it can.
 local _, ns = ...
 ns = ns or {}
 ns.Private = ns.Private or {}
@@ -47,25 +47,14 @@ local LEAVE_DELAY = 0.2
 TrinketDrawer.MaxRows = MAX_ROWS
 TrinketDrawer.LeaveDelay = LEAVE_DELAY
 
--- The drawer is the game's own menu box, the one its right-click menus use,
--- with the room Blizzard leaves around a menu's content (MenuTemplates.lua):
--- WoW Forever's dark box, or Classic's over a black fill.
-local MENU_STYLES = {
-    modern = {
-        atlas = "common-dropdown-bg",
-        alpha = 0.925,
-        outset = { left = 10, top = 3, right = 10, bottom = 3 },
-        inset = { left = 8, top = 8, right = 8, bottom = 15 },
-    },
-    classic = {
-        atlas = "common-dropdown-classic-bg",
-        fill = 0.8,
-        fillInset = 6,
-        outset = { left = 3, top = 3, right = 3, bottom = 4 },
-        inset = { left = 8, top = 10, right = 8, bottom = 10 },
-    },
-}
-TrinketDrawer.MenuStyles = MENU_STYLES
+-- A little smaller than the bar's own buttons, close together, and a short
+-- step up from the button they open from.
+local SCALE = 0.8
+local GAP = 2
+local SPACING = 4
+TrinketDrawer.Scale = SCALE
+TrinketDrawer.Gap = GAP
+TrinketDrawer.Spacing = SPACING
 
 -- The buttons wear the action bar's own frame: WoW Forever's modern
 -- atlases, or Classic's quickslot.
@@ -101,10 +90,6 @@ local hookedButtons = {}
 local function IsModern()
     local client = Carpenter and Carpenter.Client
     return client and client.isMainline == true
-end
-
-local function MenuStyle()
-    return IsModern() and MENU_STYLES.modern or MENU_STYLES.classic
 end
 
 -- =========================
@@ -443,55 +428,36 @@ local function UpdateCooldowns()
     end
 end
 
--- The menu box reaches past the drawer for its shadow and edge.
-local function CreateBackground()
-    local style = MenuStyle()
-    local background = drawer:CreateTexture(nil, "BACKGROUND", nil, 1)
-    background:SetAtlas(style.atlas)
-    background:SetPoint("TOPLEFT", drawer, "TOPLEFT", -style.outset.left, style.outset.top)
-    background:SetPoint("BOTTOMRIGHT", drawer, "BOTTOMRIGHT", style.outset.right, -style.outset.bottom)
-    if style.alpha then background:SetAlpha(style.alpha) end
-    drawer.Background = background
-    if style.fill then
-        local fill = drawer:CreateTexture(nil, "BACKGROUND", nil, 0)
-        fill:SetColorTexture(0, 0, 0, style.fill)
-        fill:SetPoint("TOPLEFT", background, "TOPLEFT", style.fillInset, -style.fillInset)
-        fill:SetPoint("BOTTOMRIGHT", background, "BOTTOMRIGHT", -style.fillInset, style.fillInset)
-        drawer.Fill = fill
-    end
-end
-
 -- Opens up unless the screen's top edge is too close, then down.
 local function FitsAbove(owner, height)
     local top = owner:GetTop()
     local screenTop = UIParent:GetTop()
     if not top or not screenTop then return true end
-    return (top + height) * owner:GetEffectiveScale() <= screenTop * UIParent:GetEffectiveScale()
+    return (top + height * SCALE) * owner:GetEffectiveScale() <= screenTop * UIParent:GetEffectiveScale()
 end
 
 local function Layout(owner, slot, items)
-    -- The drawer takes the button's own size and scale, whatever bar it's on.
-    drawer:SetScale(owner:GetEffectiveScale() / UIParent:GetEffectiveScale())
+    -- The drawer follows the button's own size and scale, whatever bar it's on.
+    drawer:SetScale(owner:GetEffectiveScale() / UIParent:GetEffectiveScale() * SCALE)
     local size = owner:GetWidth()
     if not size or size <= 0 then size = DEFAULT_SIZE end
-    local gap = math.max(2, math.floor(size / 10 + 0.5))
-    local inset = MenuStyle().inset
 
     local count = #items
     local columns = math.ceil(count / MAX_ROWS)
     local rows = math.min(count, MAX_ROWS)
-    local width = columns * size + (columns - 1) * gap + inset.left + inset.right
-    local height = rows * size + (rows - 1) * gap + inset.top + inset.bottom
+    local width = columns * size + (columns - 1) * GAP
+    local height = SPACING + rows * size + (rows - 1) * GAP
     drawer:SetSize(width, height)
 
-    -- The first trinket sits right over the button, nearest to it.
+    -- Centred on the button, the first trinket nearest to it. The step
+    -- between them is part of the drawer, so the mouse never leaves both.
     local up = FitsAbove(owner, height)
     drawer.up = up
     drawer:ClearAllPoints()
     if up then
-        drawer:SetPoint("BOTTOMLEFT", owner, "TOPLEFT", -inset.left, 0)
+        drawer:SetPoint("BOTTOM", owner, "TOP", 0, 0)
     else
-        drawer:SetPoint("TOPLEFT", owner, "BOTTOMLEFT", -inset.left, 0)
+        drawer:SetPoint("TOP", owner, "BOTTOM", 0, 0)
     end
 
     for index, item in ipairs(items) do
@@ -503,12 +469,13 @@ local function Layout(owner, slot, items)
         SizeSlotButton(button, size)
         local column = math.floor((index - 1) / MAX_ROWS)
         local row = (index - 1) % MAX_ROWS
-        local x = inset.left + column * (size + gap)
+        local x = column * (size + GAP)
+        local y = SPACING + row * (size + GAP)
         button:ClearAllPoints()
         if up then
-            button:SetPoint("BOTTOMLEFT", drawer, "BOTTOMLEFT", x, inset.bottom + row * (size + gap))
+            button:SetPoint("BOTTOMLEFT", drawer, "BOTTOMLEFT", x, y)
         else
-            button:SetPoint("TOPLEFT", drawer, "TOPLEFT", x, -(inset.top + row * (size + gap)))
+            button:SetPoint("TOPLEFT", drawer, "TOPLEFT", x, -y)
         end
         SetSlotItem(button, item, slot)
         button:Show()
@@ -548,7 +515,6 @@ local function EnsureDrawer()
     drawer:SetFrameStrata("DIALOG")
     drawer:SetClampedToScreen(true)
     drawer:EnableMouse(true)
-    CreateBackground()
     drawer:SetScript("OnUpdate", OnDrawerUpdate)
     drawer:SetScript("OnEvent", OnDrawerEvent)
     drawer:SetScript("OnShow", function(self)

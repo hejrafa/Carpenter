@@ -1,7 +1,7 @@
 #!/usr/bin/env lua
 -- Verifies the Trinket Drawer: which macros open it, the two macros it
--- creates, the drawer that hovering one opens (bag trinkets only, in the
--- game's menu box, the button's size and scale, up or down), equipping a
+-- creates, the drawer that hovering one opens (bag trinkets only, a column
+-- of buttons a little smaller than the button, up or down), equipping a
 -- pick, waiting out combat, closing once the mouse leaves, and the action
 -- button art per client.
 
@@ -302,7 +302,7 @@ expect(drawer.owner, trinketButton, "for the hovered button")
 expect(drawer.slot, 13, "and its slot")
 expect(drawer.strata, "DIALOG", "above the action bars")
 expect(drawer.clamped, true, "kept on screen")
-expect(drawer.scale, 0.6 / 0.8, "at the button's scale")
+expect(drawer.scale, 0.6 / 0.8 * Drawer.Scale, "a little smaller than the button")
 
 local buttons = Drawer.Buttons
 local shown = {}
@@ -319,29 +319,24 @@ expect(shown[1].Icon.color[2], 1, "one you can wear is not")
 expect(shown[2].Cooldown.cooldown and shown[2].Cooldown.cooldown[2], 30, "a trinket's cooldown shows")
 expect(shown[1].Cooldown.cooldown, nil, "no cooldown when there's none")
 
--- The box: Forever's menu background, with a menu's room around the buttons.
-local style = Drawer.MenuStyles.modern
-local background = drawer.Background
-expect(background.atlas, "common-dropdown-bg", "the game's menu box")
-expect(background.alpha, 0.925, "as see-through as a menu")
-expect(table.concat(background.points[1], ",", 3), "TOPLEFT,-10,3", "reaching past the drawer for its edge")
-expect(table.concat(background.points[2], ",", 3), "BOTTOMRIGHT,10,-3", "on every side")
-expect(drawer.Fill, nil, "Forever's box needs no fill")
+-- Just the buttons: no box behind them.
+for _, texture in ipairs(drawer.textures) do
+    if texture.shown then fail("the drawer draws nothing but its buttons") end
+end
 
--- Layout: one column going up from the button, the button's size.
-expect(shown[1].width, 45, "drawer buttons take the action button's size")
+-- Layout: one column going up from the button, close together.
+local GAP, SPACING = Drawer.Gap, Drawer.Spacing
+expect(shown[1].width, 45, "drawer buttons take the action button's size before scaling")
 local anchor = drawer.points[1]
-expect(anchor[1], "BOTTOMLEFT", "the drawer opens up")
+expect(anchor[1], "BOTTOM", "the drawer opens up")
 expect(anchor[2], trinketButton, "from the button")
-expect(anchor[3], "TOPLEFT", "at its top")
-expect(anchor[4], -style.inset.left, "with the column right over it")
-local gap = 5
-expect(drawer.width, 45 + style.inset.left + style.inset.right, "one column")
-expect(drawer.height, 3 * 45 + 2 * gap + style.inset.top + style.inset.bottom, "three rows")
+expect(anchor[3], "TOP", "centred on its top")
+expect(drawer.width, 45, "one column")
+expect(drawer.height, SPACING + 3 * 45 + 2 * GAP, "three rows, a step above the button")
 expect(shown[1].points[1][1], "BOTTOMLEFT", "the first trinket sits nearest the button")
-expect(shown[1].points[1][4], style.inset.left, "inside the box")
-expect(shown[1].points[1][5], style.inset.bottom, "at the bottom")
-expect(shown[3].points[1][5], style.inset.bottom + 2 * (45 + gap), "the third on top")
+expect(shown[1].points[1][4], 0, "in the column")
+expect(shown[1].points[1][5], SPACING, "a step up")
+expect(shown[3].points[1][5], SPACING + 2 * (45 + GAP), "the third on top")
 
 -- Action button art, as WoW Forever's bars draw it.
 local art = shown[1]
@@ -485,19 +480,19 @@ ResetGame()
 -- Near the top of the screen it opens downward.
 local highButton = ActionButton(1, 500, 1300)
 Drawer.Open(highButton, 13)
-expect(drawer.points[1][1], "TOPLEFT", "too close to the top: it opens down")
-expect(drawer.points[1][3], "BOTTOMLEFT", "below the button")
+expect(drawer.points[1][1], "TOP", "too close to the top: it opens down")
+expect(drawer.points[1][3], "BOTTOM", "below the button")
 expect(Drawer.Buttons[1].points[1][1], "TOPLEFT", "the first trinket nearest the button")
-expect(Drawer.Buttons[1].points[1][5], -style.inset.top, "inside the box's top")
+expect(Drawer.Buttons[1].points[1][5], -SPACING, "a step below the button")
 
 -- More trinkets than rows: a second column beside the first.
 bags = { [0] = { size = 8 } }
 for slot = 1, 8 do bags[0][slot] = TRINKET_B end
 Drawer.Open(trinketButton, 13)
-expect(drawer.width, 2 * 45 + gap + style.inset.left + style.inset.right, "two columns")
-expect(drawer.height, 6 * 45 + 5 * gap + style.inset.top + style.inset.bottom, "six rows")
-expect(Drawer.Buttons[7].points[1][4], style.inset.left + 45 + gap, "the seventh starts the second column")
-expect(Drawer.Buttons[7].points[1][5], style.inset.bottom, "next to the button")
+expect(drawer.width, 2 * 45 + GAP, "two columns")
+expect(drawer.height, SPACING + 6 * 45 + 5 * GAP, "six rows")
+expect(Drawer.Buttons[7].points[1][4], 45 + GAP, "the seventh starts the second column")
+expect(Drawer.Buttons[7].points[1][5], SPACING, "next to the button")
 ResetGame()
 
 -- Off: hovering does nothing.
@@ -526,12 +521,7 @@ expect(classic.normalTexture.file, "Interface\\Buttons\\UI-Quickslot2", "Classic
 expect(classic.normalTexture.width, 66, "at the size Classic's bars draw it")
 expect(classic.highlightTexture.blend, "ADD", "with an added highlight")
 expect(#classic.Icon.masks, 0, "and no mask")
-local classicDrawer = classicNs.Private.TrinketDrawer.Drawer
-local classicStyle = classicNs.Private.TrinketDrawer.MenuStyles.classic
-expect(classicDrawer.Background.atlas, "common-dropdown-classic-bg", "Classic's menu box")
-assertTrue(classicDrawer.Fill, "over a black fill, as Classic's menus have")
-expect(classicDrawer.Fill.colorTexture[4], 0.8, "at the menu's darkness")
-expect(classicDrawer.points[1][4], -classicStyle.inset.left, "with the column right over the button")
+expect(classicNs.Private.TrinketDrawer.Drawer.scale, 0.6 / 0.8 * Drawer.Scale, "a little smaller than Classic's buttons too")
 
 -- =========================
 -- Wiring
