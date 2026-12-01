@@ -1,8 +1,9 @@
 #!/usr/bin/env lua
 -- Verifies the Trinket Drawer: which macros open it, the two macros it
--- creates, the drawer that hovering one opens (bag trinkets only, the
--- button's size and scale, up or down), equipping a pick, waiting out
--- combat, closing once the mouse leaves, and the action bar art per client.
+-- creates, the drawer that hovering one opens (bag trinkets only, slots the
+-- button's size, up or down, cut from the equipment flyout's art), equipping
+-- a pick, waiting out combat, closing once the mouse leaves, and the item
+-- button art per client.
 
 local repo = arg and arg[1] or "."
 if repo:sub(-1) == "/" then repo = repo:sub(1, -2) end
@@ -98,9 +99,9 @@ SLASH_CAST1 = "/cast"
 local TRINKET_A, TRINKET_B, TRINKET_C, SWORD = 1001, 1002, 1003, 2001
 local WORN_13, WORN_14 = 1010, 1011
 local ITEMS = {
-    [TRINKET_A] = { equipLoc = "INVTYPE_TRINKET", icon = "iconA", minLevel = 10 },
-    [TRINKET_B] = { equipLoc = "INVTYPE_TRINKET", icon = "iconB", minLevel = 0 },
-    [TRINKET_C] = { equipLoc = "INVTYPE_TRINKET", icon = "iconC", minLevel = 60 },
+    [TRINKET_A] = { equipLoc = "INVTYPE_TRINKET", icon = "iconA", minLevel = 10, quality = 3 },
+    [TRINKET_B] = { equipLoc = "INVTYPE_TRINKET", icon = "iconB", minLevel = 0, quality = 2 },
+    [TRINKET_C] = { equipLoc = "INVTYPE_TRINKET", icon = "iconC", minLevel = 60, quality = 1 },
     [SWORD] = { equipLoc = "INVTYPE_WEAPON", icon = "iconSword" },
     [WORN_13] = { equipLoc = "INVTYPE_TRINKET", icon = "icon13" },
     [WORN_14] = { equipLoc = "INVTYPE_TRINKET", icon = "icon14" },
@@ -147,10 +148,10 @@ C_Item = {
         local itemID = type(itemOrLink) == "number" and itemOrLink or ItemIDFromLink(itemOrLink)
         local item = ITEMS[itemID]
         if not item then return nil end
-        return tostring(itemID), Link(itemID), 3, 60, item.minLevel
+        return tostring(itemID), Link(itemID), item.quality or 1, 60, item.minLevel
     end,
 }
-C_Texture = { GetAtlasInfo = function(atlas) return { atlas = atlas } end }
+BAG_ITEM_QUALITY_COLORS = { [2] = { r = 0.12, g = 1, b = 0 }, [3] = { r = 0, g = 0.44, b = 0.87 } }
 
 local refuseEquip = false
 function CursorHasItem() return cursor ~= nil end
@@ -300,7 +301,8 @@ expect(drawer.owner, trinketButton, "for the hovered button")
 expect(drawer.slot, 13, "and its slot")
 expect(drawer.strata, "DIALOG", "above the action bars")
 expect(drawer.clamped, true, "kept on screen")
-expect(drawer.scale, 0.6 / 0.8, "at the button's scale")
+local SLOT_SCALE = 0.6 * 45 / 37
+expect(drawer.scale, SLOT_SCALE / 0.8, "slots as big as the button, at its scale")
 
 local buttons = Drawer.Buttons
 local shown = {}
@@ -316,29 +318,51 @@ expect(shown[3].Icon.color[2], 0.25, "a trinket above your level is tinted red")
 expect(shown[1].Icon.color[2], 1, "one you can wear is not")
 expect(shown[2].Cooldown.cooldown and shown[2].Cooldown.cooldown[2], 30, "a trinket's cooldown shows")
 expect(shown[1].Cooldown.cooldown, nil, "no cooldown when there's none")
+expect(shown[1].IconBorder.shown, true, "a rare trinket gets a quality border")
+expect(shown[1].IconBorder.color[3], 0.87, "in the bag's rare colour")
+expect(shown[2].IconBorder.color[2], 1, "an uncommon one in green")
+expect(shown[3].IconBorder.shown, false, "a common one gets none")
 
--- Layout: a column going up from the button, the button's size.
-expect(shown[1].width, 45, "drawer buttons take the action button's size")
+-- Layout: the flyout's slots in one column going up from the button.
+expect(shown[1].width, Drawer.SlotSize, "the flyout's slot size")
 local anchor = drawer.points[1]
 expect(anchor[1], "BOTTOMLEFT", "the drawer opens up")
 expect(anchor[2], trinketButton, "from the button")
 expect(anchor[3], "TOPLEFT", "at its top")
-expect(anchor[4], -Drawer.Padding, "centred over it")
-local gap = 5
-expect(drawer.width, 45 + 2 * Drawer.Padding, "one column")
-expect(drawer.height, 3 * 45 + 2 * gap + 2 * Drawer.Padding, "three rows")
-expect(shown[1].points[1][1], "BOTTOMLEFT", "the first trinket sits nearest the button")
-expect(shown[1].points[1][5], Drawer.Padding, "at the bottom")
-expect(shown[3].points[1][5], Drawer.Padding + 2 * (45 + gap), "the third on top")
+expect(anchor[4], -Drawer.SlotLeft, "with the slots right over it")
+expect(drawer.width, 50, "one column of the flyout")
+expect(drawer.height, 49 + 42 + 49, "its top, middle and bottom rows")
+local function SlotY(button) return button.points[1][5] end
+expect(shown[1].points[1][4], Drawer.SlotLeft, "slots sit in the flyout's wells")
+expect(SlotY(shown[1]), -(7 + 2 * 42), "the first trinket sits nearest the button")
+expect(SlotY(shown[3]), -7, "the third on top")
 
--- Modern art, as WoW Forever's bars draw it.
+-- The background: the flyout's rows, cut down to one column.
+local FLYOUT = "Interface\\PaperDollInfoFrame\\UI-GearManager-Flyout"
+local function Pieces()
+    local list = {}
+    for _, texture in ipairs(drawer.textures) do
+        if texture.file == FLYOUT and texture.shown then list[#list + 1] = texture end
+    end
+    return list
+end
+local pieces = Pieces()
+expect(#pieces, 6, "two halves for each of three rows")
+local function Coords(piece) return table.concat(piece.coords, ",") end
+expect(Coords(pieces[1]), table.concat({ 0, 25 / 256, 0, 0.19140625 }, ","), "the top left: the first slot's left half")
+expect(Coords(pieces[2]), table.concat({ 189 / 256, 214 / 256, 0, 0.19140625 }, ","), "the top right: the last slot's right half")
+expect(Coords(pieces[6]), table.concat({ 189 / 256, 214 / 256, 0.35546875, 0.546875 }, ","), "the bottom right")
+expect(pieces[3].points[1][5], -49, "the middle row starts under the top one")
+
+-- Item button art, as WoW Forever's ItemButton draws it.
 local art = shown[1]
-expect(art.normalTexture.atlas, "UI-HUD-ActionBar-IconFrame", "Forever's button frame")
-expect(art.pushedTexture.atlas, "UI-HUD-ActionBar-IconFrame-Down", "pressed")
-expect(art.highlightTexture.atlas, "UI-HUD-ActionBar-IconFrame-Mouseover", "hovered")
-expect(art.highlightTexture.blend, "ADD", "added like the template's highlight")
-expect(art.normalTexture.width, 46, "the frame art is a pixel wider than the icon")
-expect(#art.Icon.masks, 1, "the icon is masked to the frame")
+expect(art.normalTexture.file, "Interface\\Buttons\\UI-Quickslot2", "the quickslot frame")
+expect(art.normalTexture.width, 64, "at ItemButton's size")
+expect(art.pushedTexture.file, "Interface\\Buttons\\UI-Quickslot-Depress", "pressed")
+expect(art.highlightTexture.file, "Interface\\Buttons\\ButtonHilight-Square", "hovered")
+expect(art.highlightTexture.blend, "ADD", "added like ItemButton's highlight")
+expect(#art.Icon.masks, 1, "Forever rounds the icon")
+expect(#art.normalTexture.masks, 1, "and the frame")
 
 -- The tooltip is the bag item's.
 shown[2]:GetScript("OnEnter")(shown[2])
@@ -471,7 +495,31 @@ local highButton = ActionButton(1, 500, 1300)
 Drawer.Open(highButton, 13)
 expect(drawer.points[1][1], "TOPLEFT", "too close to the top: it opens down")
 expect(drawer.points[1][3], "BOTTOMLEFT", "below the button")
-expect(Drawer.Buttons[1].points[1][1], "TOPLEFT", "the first trinket nearest the button")
+expect(Drawer.Buttons[1].points[1][5], -Drawer.SlotTop, "the first trinket nearest the button")
+expect(Drawer.Buttons[3].points[1][5], -(Drawer.SlotTop + 2 * 42), "the third at the bottom")
+
+-- One trinket: Blizzard's own single slot.
+bags = { [0] = { size = 1, [1] = TRINKET_B } }
+Drawer.Open(trinketButton, 13)
+pieces = Pieces()
+expect(#pieces, 2, "one slot is two halves")
+expect(Coords(pieces[1]), table.concat({ 0, 0.09765625, 0.5546875, 0.77734375 }, ","), "the single slot's left half")
+expect(Coords(pieces[2]), table.concat({ 0.41796875, 0.51171875, 0.5546875, 0.77734375 }, ","), "and its right half")
+expect(drawer.width, 49, "as wide as Blizzard's single slot")
+expect(drawer.height, 54, "and as tall")
+expect(Drawer.Buttons[1].points[1][5], -Drawer.SlotTop, "the trinket sits in it")
+
+-- More trinkets than rows: a second column beside the first.
+bags = { [0] = { size = 8 } }
+for slot = 1, 8 do bags[0][slot] = TRINKET_B end
+Drawer.Open(trinketButton, 13)
+expect(drawer.width, 50 + 41, "a middle strip adds a column")
+expect(drawer.height, 49 + 4 * 42 + 49, "six rows")
+expect(#Pieces(), 18, "three pieces across, six rows down")
+expect(Drawer.Buttons[7].points[1][4], Drawer.SlotLeft + 41, "the seventh starts the second column")
+expect(Drawer.Buttons[7].points[1][5], -(7 + 5 * 42), "next to the button")
+expect(Drawer.Buttons[8].shown, true, "the eighth above it")
+ResetGame()
 
 -- Off: hovering does nothing.
 feature:Disable()
@@ -496,9 +544,9 @@ classicButton.width, classicButton.height = 36, 36
 classicNs.Private.TrinketDrawer.Open(classicButton, 13)
 local classic = classicNs.Private.TrinketDrawer.Buttons[1]
 expect(classic.normalTexture.file, "Interface\\Buttons\\UI-Quickslot2", "Classic's quickslot frame")
-expect(classic.normalTexture.width, 66, "at the size Classic's bars draw it")
 expect(classic.highlightTexture.blend, "ADD", "with an added highlight")
-expect(#classic.Icon.masks, 0, "and no mask")
+expect(#classic.Icon.masks, 0, "Classic's ItemButton doesn't round the icon")
+expect(classicNs.Private.TrinketDrawer.Drawer.scale, (0.6 * 36 / 37) / 0.8, "slots as big as Classic's smaller buttons")
 
 -- =========================
 -- Wiring
