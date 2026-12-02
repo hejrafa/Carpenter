@@ -3,7 +3,7 @@
 -- one are hidden (ChatCleanerRewards asks isOpen), and one line sums them up
 -- when it closes: what you made or spent at the merchant, beyond what Auto
 -- Sell Junk and Auto Repair already reported, and what you took from the
--- mail.
+-- mail. The merchant's line waits for sales and repairs still on their way.
 local _, ns = ...
 ns.Private = ns.Private or {}
 
@@ -26,9 +26,43 @@ function Sessions.Create()
 
     local merchantFrame = CreateFrame("Frame")
     local merchantMoneyAtOpen = 0
+    local merchantLastMoney = 0
+    local merchantGained, merchantSpent = 0, 0
     local merchantZoningGuard = false
     local merchantSession = 0
     local merchantClosedSession = nil
+    local summaryPendingSession = nil
+
+    -- Selling and repairing ask the server, and the money follows a moment
+    -- later, sometimes after the merchant has closed. The summary waits this
+    -- long at most for what Auto Sell Junk and Auto Repair reported.
+    local SETTLE_SECONDS = 3
+
+    local function ReportedSale()
+        local amount = merchantState.autoSoldAmount
+        return (merchantState.autoSoldJunk and type(amount) == "number" and amount > 0) and amount or 0
+    end
+
+    -- Auto Repair notes its cost as a negative amount.
+    local function ReportedRepair()
+        local amount = merchantState.autoRepairAmount
+        return (merchantState.autoRepaired and type(amount) == "number" and amount < 0) and -amount or 0
+    end
+
+    local function TrackMoney()
+        local money = GetMoney()
+        local diff = money - merchantLastMoney
+        if diff > 0 then
+            merchantGained = merchantGained + diff
+        elseif diff < 0 then
+            merchantSpent = merchantSpent - diff
+        end
+        merchantLastMoney = money
+    end
+
+    local function MoneySettled()
+        return merchantGained >= ReportedSale() and merchantSpent >= ReportedRepair()
+    end
 
     -- The last sale's money line can come just after the merchant closes, so
     -- money lines stay hidden a moment longer.
@@ -41,8 +75,21 @@ function Sessions.Create()
         end)
     end
 
+    -- What Auto Sell Junk earned and Auto Repair spent is already in chat, so
+    -- both come off, as far as that money has come in or gone out. A junk sale
+    -- that hasn't paid yet is never counted as money spent.
+    local function FinishMerchantSummary(frame)
+        summaryPendingSession = nil
+        TrackMoney()
+        local net = GetMoney() - merchantMoneyAtOpen
+        net = net - math.min(ReportedSale(), merchantGained) + math.min(ReportedRepair(), merchantSpent)
+        PrintSummary(net)
+        DeferMerchantClosed(frame)
+    end
+
     merchantFrame:SetScript("OnEvent", function(self, event)
         if event == "MERCHANT_SHOW" then
+            if summaryPendingSession then FinishMerchantSummary(self) end
             merchantSession = merchantSession + 1
             merchantClosedSession = nil
             merchantState.autoSoldJunk = false
@@ -52,7 +99,13 @@ function Sessions.Create()
             merchantZoningGuard = false
             self.isOpen = true
             merchantMoneyAtOpen = GetMoney()
+            merchantLastMoney = merchantMoneyAtOpen
+            merchantGained, merchantSpent = 0, 0
+        elseif event == "PLAYER_MONEY" then
+            if self.isOpen or summaryPendingSession then TrackMoney() end
+            if summaryPendingSession and MoneySettled() then FinishMerchantSummary(self) end
         elseif event == "PLAYER_ENTERING_WORLD" then
+            if summaryPendingSession then FinishMerchantSummary(self) end
             -- A loading screen closes the merchant without a visit to sum up.
             merchantSession = merchantSession + 1
             merchantClosedSession = nil
@@ -70,17 +123,16 @@ function Sessions.Create()
             end
             merchantClosedSession = merchantSession
 
-            -- What Auto Sell Junk earned and Auto Repair spent (noted as a
-            -- negative amount) is already in chat, so both come off.
-            local net = GetMoney() - merchantMoneyAtOpen
-            if merchantState.autoSoldJunk and type(merchantState.autoSoldAmount) == "number" then
-                net = net - merchantState.autoSoldAmount
+            TrackMoney()
+            if MoneySettled() then
+                FinishMerchantSummary(self)
+            else
+                local session = merchantSession
+                summaryPendingSession = session
+                C_Timer.After(SETTLE_SECONDS, function()
+                    if summaryPendingSession == session then FinishMerchantSummary(self) end
+                end)
             end
-            if merchantState.autoRepaired and type(merchantState.autoRepairAmount) == "number" then
-                net = net - merchantState.autoRepairAmount
-            end
-            PrintSummary(net)
-            DeferMerchantClosed(self)
         end
     end)
 
@@ -143,6 +195,7 @@ function Sessions.Create()
         merchantFrame:RegisterEvent("MERCHANT_SHOW")
         merchantFrame:RegisterEvent("MERCHANT_CLOSED")
         merchantFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
+        merchantFrame:RegisterEvent("PLAYER_MONEY")
         mailTracker:RegisterEvent("MAIL_SHOW")
         mailTracker:RegisterEvent("MAIL_CLOSED")
         if MAIL_INTERACTION then
@@ -155,6 +208,7 @@ function Sessions.Create()
     function api:Disable()
         merchantFrame:UnregisterAllEvents()
         merchantFrame.isOpen = false
+        summaryPendingSession = nil
         mailTracker:UnregisterAllEvents()
         mailTracker.isOpen = false
         mailTotalCollected = 0

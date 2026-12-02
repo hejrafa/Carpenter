@@ -1610,6 +1610,115 @@ do
     end
 end
 
+-- Sales and repairs pay out a moment after they're asked for, sometimes
+-- after the merchant has closed. The summary waits for them, so junk money
+-- still on its way never reads as money spent, and a repair still being
+-- charged never reads as money made.
+do
+    local printed = {}
+    local originalPrint = print
+    print = function(message) printed[#printed + 1] = plain(tostring(message)) end
+    local realTimer = C_Timer
+    local timers = {}
+    C_Timer = { After = function(_, callback) timers[#timers + 1] = callback end }
+    local function RunTimers()
+        local pending = timers
+        timers = {}
+        for _, callback in ipairs(pending) do callback() end
+    end
+    local function Check(label, expected)
+        additionalChecks = additionalChecks + 1
+        local got = table.concat(printed, " / ")
+        if got ~= expected then
+            failures[#failures + 1] = "merchant settling, " .. label .. ": expected [" .. expected .. "] got [" .. got .. "]"
+        end
+    end
+
+    local session = ns.Private.ChatCleanerSessions.Create()
+    local frame = session.merchantFrame
+    local onEvent = frame._scripts.OnEvent
+    local state = Carpenter.MerchantState
+
+    -- Closed before the junk money came: nothing until it does, then nothing
+    -- to add, since Sell Junk already said it.
+    currentMoney = 10000
+    onEvent(frame, "MERCHANT_SHOW")
+    state.autoSoldJunk, state.autoSoldAmount = true, 5960
+    onEvent(frame, "MERCHANT_CLOSED")
+    Check("junk money not in yet", "")
+    currentMoney = 15960
+    onEvent(frame, "PLAYER_MONEY")
+    Check("junk money arrives after closing", "")
+    RunTimers()
+    Check("the wait runs out after it arrived", "")
+
+    -- The money never comes (a sale the server refused): still no minus.
+    printed = {}
+    RunTimers()
+    currentMoney = 10000
+    onEvent(frame, "MERCHANT_SHOW")
+    state.autoSoldJunk, state.autoSoldAmount = true, 5960
+    onEvent(frame, "MERCHANT_CLOSED")
+    RunTimers()
+    Check("junk money that never comes", "")
+
+    -- A real purchase still shows, with the junk money already in.
+    printed = {}
+    currentMoney = 10000
+    onEvent(frame, "MERCHANT_SHOW")
+    state.autoSoldJunk, state.autoSoldAmount = true, 5960
+    currentMoney = 15960
+    onEvent(frame, "PLAYER_MONEY")
+    currentMoney = 13960
+    onEvent(frame, "PLAYER_MONEY")
+    onEvent(frame, "MERCHANT_CLOSED")
+    Check("a purchase beside the junk sale", "\226\136\146 20 0")
+    RunTimers()
+
+    -- A purchase while the junk money is still on its way.
+    printed = {}
+    currentMoney = 10000
+    onEvent(frame, "MERCHANT_SHOW")
+    state.autoSoldJunk, state.autoSoldAmount = true, 5960
+    currentMoney = 8000
+    onEvent(frame, "PLAYER_MONEY")
+    onEvent(frame, "MERCHANT_CLOSED")
+    Check("waiting with a purchase made", "")
+    currentMoney = 13960
+    onEvent(frame, "PLAYER_MONEY")
+    Check("the purchase once the junk money is in", "\226\136\146 20 0")
+    RunTimers()
+
+    -- A repair charged after closing isn't money made.
+    printed = {}
+    currentMoney = 10000
+    onEvent(frame, "MERCHANT_SHOW")
+    state.autoRepaired, state.autoRepairAmount = true, -1000
+    onEvent(frame, "MERCHANT_CLOSED")
+    Check("repair not charged yet", "")
+    currentMoney = 9000
+    onEvent(frame, "PLAYER_MONEY")
+    Check("repair charged after closing", "")
+    RunTimers()
+
+    -- Opening another merchant while one still waits sums the first one up.
+    printed = {}
+    currentMoney = 10000
+    onEvent(frame, "MERCHANT_SHOW")
+    state.autoSoldJunk, state.autoSoldAmount = true, 5960
+    currentMoney = 7000
+    onEvent(frame, "PLAYER_MONEY")
+    onEvent(frame, "MERCHANT_CLOSED")
+    onEvent(frame, "MERCHANT_SHOW")
+    Check("the next merchant sums up the waiting one", "\226\136\146 30 0")
+    onEvent(frame, "MERCHANT_CLOSED")
+    RunTimers()
+    Check("and the next visit stands on its own", "\226\136\146 30 0")
+
+    C_Timer = realTimer
+    print = originalPrint
+end
+
 -- A big purchase gets its summary too (spending more than you have left
 -- used to print nothing), and the mailbox sums up what you took from it.
 do
