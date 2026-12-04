@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.9.6
+
+- Mount Speed Trinket puts back the trinket you wore before mounting even after a reload or relog in the saddle. Before, it could equip the first trinket in your bags, one you had never worn in that slot or had hidden in the Trinket Drawer. When there is nothing to put back, it now equips the top trinket of that slot's drawer, so drag the one you want there to make it the default.
+- Selling junk no longer shows up as money spent in the merchant summary when you close the window before the sale pays out.
+
 ## 1.9.5
 
 - New in the Action Bars settings: Trinket Drawer, on Classic Era, TBC and WoW Forever. It creates two macros that use your top and bottom trinket. Hover one on your action bar and the trinkets in your bags slide up from behind it: click one to equip it in that slot, or pick one in combat and it goes on when the fight ends. Drag to reorder, right-click to hide, and hold Shift to see hidden ones; each slot keeps its own. Your own /use 13 and /use 14 macros open it too.
