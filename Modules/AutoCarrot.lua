@@ -2,6 +2,12 @@
 -- Automatically equips a mount speed trinket when mounting.
 -- Classic Era supports Carrot on a Stick; TBC also supports Riding Crop and prefers it when available.
 -- WoW Forever prefers The Desert Rose (+7%) in desert zones, otherwise Carrot on a Stick (+3%).
+--
+-- Dismounting puts back the trinket worn before mounting, remembered for
+-- each character through a reload or relog in the saddle. When there was
+-- none, or it has left the bags, the slot gets the first trinket of its
+-- Trinket Drawer.
+local _, ns = ...
 
 local RIDING_CROP_ID = 25653
 local CARROT_ID = 11122
@@ -42,6 +48,44 @@ local swapScheduled = false
 
 local function IsEnabled()
     return Carpenter and Carpenter:IsEnabled("autoCarrotEnabled")
+end
+
+local function IsSecret(value)
+    local secret = Carpenter and Carpenter.Secret
+    return secret and secret.IsSecret and secret.IsSecret(value) or false
+end
+
+-- The trinket worn before mounting is saved under the character's GUID,
+-- since the saved variables are shared by the whole account.
+local function CharacterKey()
+    local guid = type(UnitGUID) == "function" and UnitGUID("player")
+    if type(guid) ~= "string" or IsSecret(guid) or guid == "" then return nil end
+    return guid
+end
+
+local function Remember(itemID)
+    previousTrinketID = itemID
+    local key = CharacterKey()
+    if not key or type(CarpenterDB) ~= "table" then return end
+    local worn = type(CarpenterDB.autoCarrotWorn) == "table" and CarpenterDB.autoCarrotWorn or nil
+    if itemID then
+        worn = worn or {}
+        worn[key] = itemID
+        CarpenterDB.autoCarrotWorn = worn
+    elseif worn then
+        worn[key] = nil
+        if next(worn) == nil then CarpenterDB.autoCarrotWorn = nil end
+    end
+end
+
+local function Remembered()
+    if previousTrinketID then return previousTrinketID end
+    local key = CharacterKey()
+    local worn = key and type(CarpenterDB) == "table" and CarpenterDB.autoCarrotWorn
+    local itemID = type(worn) == "table" and worn[key]
+    if type(itemID) ~= "number" then return nil end
+    previousTrinketID = itemID
+    return itemID
 end
 
 local function GetTargetSlot()
@@ -188,8 +232,13 @@ local function GetItemBagPos(targetID)
     return nil
 end
 
--- Find any non-mount-speed trinket in bags to use as a fallback if previousTrinketID is lost
-local function FindFallbackTrinket()
+-- The slot's first Trinket Drawer pick, else the first other trinket in the
+-- bags.
+local function FindFallbackTrinket(targetSlot)
+    local drawer = type(ns) == "table" and type(ns.Private) == "table" and ns.Private.TrinketDrawer
+    local first = drawer and drawer.FirstChoice and drawer.FirstChoice(targetSlot, IsMountSpeedTrinket)
+    if first then return first end
+
     local getItemID = C_Container and C_Container.GetContainerItemID or GetContainerItemID
     local getItemInfo = C_Item and C_Item.GetItemInfo or GetItemInfo
 
@@ -245,7 +294,7 @@ local function SwapTrinket()
         if bag and slot then
             local wornSlot = GetWornMountSpeedSlot()
             if not wornSlot then
-                previousTrinketID = currentTrinketAtTarget
+                Remember(currentTrinketAtTarget)
             end
 
             if C_Container and C_Container.PickupContainerItem then
@@ -261,27 +310,32 @@ local function SwapTrinket()
     -- Logic for swapping back (dismounted, flying, or pending from combat)
     elseif not isMounted or isFlying or pendingSwapBack then
         if IsMountSpeedTrinket(GetInventoryItemID("player", targetSlot)) then
-            -- Use stored ID, or look for a fallback if the ID was lost/not set
-            local swapTargetID = previousTrinketID or FindFallbackTrinket()
-
-            if swapTargetID then
-                local bag, slot = GetItemBagPos(swapTargetID)
-                if bag and slot then
-                    if C_Container and C_Container.PickupContainerItem then
-                        C_Container.PickupContainerItem(bag, slot)
-                    else
-                        PickupContainerItem(bag, slot)
-                    end
-
-                    EquipCursorItem(targetSlot)
-                    previousTrinketID = nil
-                    pendingSwapBack = false
-                    lastSwapTime = now
-                else
-                    -- Target item not in bags anymore, clear the record to try fresh next time
-                    previousTrinketID = nil
-                end
+            -- The trinket from before mounting, or the slot's fallback when
+            -- there was none or it isn't in the bags any more.
+            local swapTargetID = Remembered()
+            local bag, slot
+            if swapTargetID then bag, slot = GetItemBagPos(swapTargetID) end
+            if not (bag and slot) then
+                swapTargetID = FindFallbackTrinket(targetSlot)
+                if swapTargetID then bag, slot = GetItemBagPos(swapTargetID) end
             end
+
+            if bag and slot then
+                if C_Container and C_Container.PickupContainerItem then
+                    C_Container.PickupContainerItem(bag, slot)
+                else
+                    PickupContainerItem(bag, slot)
+                end
+
+                EquipCursorItem(targetSlot)
+                pendingSwapBack = false
+                lastSwapTime = now
+            end
+            Remember(nil)
+        elseif not isMounted then
+            -- Off the mount without a mount speed trinket on: the ride is
+            -- over, so nothing is left to put back.
+            Remember(nil)
         end
     end
 end

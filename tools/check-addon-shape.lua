@@ -19,6 +19,7 @@ local tocByClient = {
 -- Saved state tables that intentionally live inside CarpenterDB but are not
 -- settings toggles.
 local stateKeys = {
+    autoCarrotWorn = true,
     autoTrackQuestWatches = true,
     blankLuaErrorTraceLog = true,
     blockedActionLog = true,

@@ -237,18 +237,26 @@ local function SlotState(slot)
     return state
 end
 
+-- The same, only read: a slot nobody has sorted stays unsaved.
+local NOTHING = {}
+local function SavedState(slot)
+    local slots = type(CarpenterDB) == "table" and CarpenterDB.trinketDrawerSlots
+    local state = type(slots) == "table" and slots[slot]
+    if type(state) ~= "table" then return NOTHING, NOTHING end
+    return type(state.order) == "table" and state.order or NOTHING,
+        type(state.hidden) == "table" and state.hidden or NOTHING
+end
+
 local function ShowsHidden()
     return type(IsShiftKeyDown) == "function" and IsShiftKeyDown() == true
 end
 
--- A slot's drawer: its trinkets in the order you gave them there, the rest
--- in bag order after. Hidden ones only while Shift is held.
-function TrinketDrawer.DrawerItems(slot)
-    local showHidden = ShowsHidden()
-    local state = SlotState(slot)
-    local hidden = state.hidden
+-- A slot's trinkets in the order you gave them there, the rest in bag order
+-- after. Hidden ones only with showHidden.
+local function SortedTrinkets(slot, showHidden)
+    local order, hidden = SavedState(slot)
     local rank = {}
-    for index, itemID in ipairs(state.order) do
+    for index, itemID in ipairs(order) do
         if rank[itemID] == nil then rank[itemID] = index end
     end
     local items = {}
@@ -267,6 +275,21 @@ function TrinketDrawer.DrawerItems(slot)
         return a.bagOrder < b.bagOrder
     end)
     return items
+end
+
+-- A slot's drawer. Hidden trinkets only while Shift is held.
+function TrinketDrawer.DrawerItems(slot)
+    return SortedTrinkets(slot, ShowsHidden())
+end
+
+-- The trinket a slot goes back to when nothing tells which one it wore: the
+-- first in its drawer that can be worn, leaving out hidden ones and any the
+-- caller skips. Mount Speed Trinket takes it off the mount.
+function TrinketDrawer.FirstChoice(slot, skip)
+    for _, item in ipairs(SortedTrinkets(slot, false)) do
+        if not (skip and skip(item.itemID)) and IsWearable(item) then return item.itemID end
+    end
+    return nil
 end
 
 local function SameItem(a, b)

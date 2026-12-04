@@ -3,12 +3,15 @@
 -- for the client and zone, and dismounting brings the previous trinket back.
 -- WoW Forever prefers The Desert Rose in desert zones and swaps between it
 -- and Carrot on a Stick while riding across a zone border. Classic Era only
--- uses Carrot; TBC prefers a soulbound Riding Crop.
+-- uses Carrot; TBC prefers a soulbound Riding Crop. What was worn before
+-- mounting survives a reload, and with nothing to put back the slot gets the
+-- first trinket of its Trinket Drawer.
 
 local repo = arg and arg[1] or "."
 if repo:sub(-1) == "/" then repo = repo:sub(1, -2) end
 
 local CARROT, CROP, ROSE, BADGE, TOKEN = 11122, 25653, 274648, 1001, 1002
+local SPARE, FAVORITE = 1003, 1004
 
 local function fail(message)
     io.stderr:write("auto-carrot fixture failed: " .. message .. "\n")
@@ -31,15 +34,20 @@ local AREA_NAMES = {
     [1637] = "Orgrimmar", [1337] = "Uldaman", [1176] = "Zul'Farrak",
 }
 
-local function Load(clientFlags)
-    world = {
-        level = 60, mounted = false, combat = false, time = 100, zone = "Elwynn Forest",
-        equipped = { [13] = BADGE, [14] = TOKEN },
-        bags = {}, soulbound = {}, cursor = nil, timers = {}, events = {}, equips = 0,
-    }
+-- Loads the module afresh. With keep, the world and saved variables stay as
+-- they are, as through a reload.
+local function Load(clientFlags, options)
+    options = options or {}
+    if not options.keep then
+        world = {
+            level = 60, mounted = false, combat = false, time = 100, zone = "Elwynn Forest",
+            equipped = { [13] = BADGE, [14] = TOKEN }, guid = "Player-1-00000001",
+            bags = {}, soulbound = {}, cursor = nil, timers = {}, events = {}, equips = 0,
+        }
+        CarpenterDB = { autoCarrotSlot = 14 }
+    end
 
     local feature
-    CarpenterDB = { autoCarrotSlot = 14 }
     Carpenter = {
         Client = clientFlags,
         IsEnabled = function(_, key) return key == "autoCarrotEnabled" end,
@@ -63,8 +71,8 @@ local function Load(clientFlags)
     C_Item = {
         GetItemInfo = function(itemID)
             local reqLevel = itemID == CROP and 69 or 0
-            local equipLoc = (itemID == BADGE or itemID == TOKEN or itemID == CARROT or itemID == CROP or itemID == ROSE)
-                and "INVTYPE_TRINKET" or "INVTYPE_HEAD"
+            local equipLoc = (itemID == BADGE or itemID == TOKEN or itemID == CARROT or itemID == CROP or itemID == ROSE
+                or itemID == SPARE or itemID == FAVORITE) and "INVTYPE_TRINKET" or "INVTYPE_HEAD"
             return "item", nil, nil, nil, reqLevel, nil, nil, nil, equipLoc
         end,
     }
@@ -95,6 +103,7 @@ local function Load(clientFlags)
     function UnitOnTaxi() return false end
     function GetTime() return world.time end
     function IsLoggedIn() return true end
+    function UnitGUID(unit) return unit == "player" and world.guid or nil end
 
     -- The soulbound check reads the bag item's tooltip.
     ITEM_SOULBOUND = "Soulbound"
@@ -114,14 +123,16 @@ local function Load(clientFlags)
     GameTooltipTextRight1 = { GetText = function() return nil end }
     UIParent = {}
 
-    assert(loadfile(repo .. "/Modules/AutoCarrot.lua"))("Carpenter", {})
+    assert(loadfile(repo .. "/Modules/AutoCarrot.lua"))("Carpenter", options.ns or {})
     if not feature then fail("feature was not registered") end
+    local equipsBefore = world.equips
     feature:Enable()
-    -- Turned on while logged in, it looks once right away (dismounted: no swap).
+    -- Turned on while logged in, it looks once right away, which changes
+    -- nothing when the right trinket is already on.
     local due = world.timers
     world.timers = {}
     for _, callback in ipairs(due) do callback() end
-    if world.equips ~= 0 then fail("enabling while dismounted shouldn't swap") end
+    if world.equips ~= equipsBefore then fail("loading shouldn't swap by itself") end
     return feature
 end
 
@@ -231,6 +242,77 @@ expect(world.equipped[14], ROSE, "no swap in combat")
 world.combat = false
 Fire("PLAYER_REGEN_ENABLED")
 expect(world.equipped[14], TOKEN, "swap back after combat")
+
+-- =========================
+-- Putting the right trinket back
+-- =========================
+-- A reload in the saddle keeps what was worn before mounting, for this
+-- character only.
+Load({ isForever = true, isMainline = true })
+world.bags = { [1] = CARROT, [2] = SPARE }
+Mount()
+expect(world.equipped[14], CARROT, "mounted with Carrot")
+expect(CarpenterDB.autoCarrotWorn[world.guid], TOKEN, "the trinket from before is saved for this character")
+Load({ isForever = true, isMainline = true }, { keep = true })
+Dismount()
+expect(world.equipped[14], TOKEN, "after a reload, dismounting still brings it back, not the first in the bags")
+expect(CarpenterDB.autoCarrotWorn, nil, "and it's forgotten once it's back")
+
+-- Another character's saved trinket isn't this one's.
+world.bags = { [1] = SPARE, [2] = CARROT }
+Mount()
+world.guid = "Player-1-00000002"
+Load({ isForever = true, isMainline = true }, { keep = true })
+Dismount()
+expect(world.equipped[14], SPARE, "a different character doesn't take the first one's trinket")
+
+-- The slot's Trinket Drawer says what goes on when nothing was worn before.
+local asked
+local drawerNs = { Private = { TrinketDrawer = {
+    FirstChoice = function(slot, skip)
+        asked = slot
+        if skip(CARROT) and skip(ROSE) and not skip(FAVORITE) then return FAVORITE end
+    end,
+} } }
+Load({ isForever = true, isMainline = true }, { ns = drawerNs })
+world.equipped[14] = nil
+world.bags = { [1] = CARROT, [2] = SPARE, [3] = FAVORITE }
+Mount()
+expect(world.equipped[14], CARROT, "mounted with an empty slot")
+Dismount()
+expect(asked, 14, "the drawer is asked about the Carrot's slot")
+expect(world.equipped[14], FAVORITE, "its first trinket goes on, not the first in the bags")
+
+-- So it does when the trinket from before has left the bags.
+world.equipped[14] = TOKEN
+world.bags = { [1] = CARROT, [2] = SPARE, [3] = FAVORITE }
+Mount()
+world.equipped[13] = world.bags[1]
+world.bags[1] = nil
+Dismount()
+expect(world.equipped[14], FAVORITE, "a trinket moved to the other slot meanwhile leaves the drawer's pick")
+
+-- Taking Carrot off by hand ends the ride's memory, so a Carrot put on
+-- later doesn't bring back a trinket from long ago.
+world.equipped[13], world.equipped[14] = BADGE, TOKEN
+world.bags = { [1] = CARROT, [2] = SPARE, [3] = FAVORITE }
+Mount()
+world.equipped[14], world.bags[2] = SPARE, CARROT
+world.bags[1] = TOKEN
+Dismount()
+expect(world.equipped[14], SPARE, "a trinket put on while riding stays")
+expect(CarpenterDB.autoCarrotWorn, nil, "and the ride is forgotten")
+world.equipped[14], world.bags[2] = CARROT, SPARE
+Fire("UNIT_MODEL_CHANGED", "player")
+expect(world.equipped[14], FAVORITE, "a Carrot worn off the mount makes way for the drawer's pick")
+
+-- Without the Trinket Drawer, the first other trinket in the bags.
+Load({ isForever = true, isMainline = true })
+world.equipped[14] = nil
+world.bags = { [1] = CARROT, [2] = SPARE, [3] = FAVORITE }
+Mount()
+Dismount()
+expect(world.equipped[14], SPARE, "no drawer: the first other trinket in the bags")
 
 -- =========================
 -- Classic Era

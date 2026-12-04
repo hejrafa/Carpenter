@@ -709,10 +709,18 @@ expect(ShownIDs(), C .. "," .. B, "and reordering there")
 expect(table.concat(Saved(14).order, ","), C .. "," .. B, "is saved for slot 14")
 expect(Saved(13).hidden[TRINKET_A], true, "slot 13 keeps its own hidden trinkets")
 expect(table.concat(Saved(13).order, ","), C .. "," .. B .. "," .. A .. "," .. WORN_14, "and its own order")
+
+-- A slot falls back on the first trinket of its drawer that can be worn:
+-- not a hidden one, one too high to wear, or one the caller skips.
+expect(Drawer.FirstChoice(14), TRINKET_B, "slot 14 falls back on its first wearable trinket")
+expect(Drawer.FirstChoice(14, function(itemID) return itemID == TRINKET_B end), nil, "unless it is skipped")
+expect(Drawer.FirstChoice(13), nil, "with every trinket hidden, slot 13 has none")
 ownMacroButton.mouseOver = false
 Drawer.Close()
 CarpenterDB.trinketDrawerSlots = nil
 ResetGame()
+expect(Drawer.FirstChoice(13), TRINKET_A, "without an order, the first wearable one in the bags")
+expect(CarpenterDB.trinketDrawerSlots, nil, "and asking saves nothing")
 
 -- A button on the lowest layer: the drawer sits under it within that layer.
 local groundButton = ActionButton(1, 500, 100)
