@@ -605,6 +605,9 @@ assertTrue(not section.shown, "and doesn't come back on its own")
 local config = read("Settings/Config.lua")
 assertContains(config, "macros = FarmList.Macros or {}", "Farming section on the hidden page")
 assertContains(config, 'checkPrefix = "CP_FarmMacro_"', "Farming section checkboxes")
+assertContains(config, 'image = GetSettingsImage(nil, "farmlist.png")', "Farming section preview")
+assertContains(config, '["farmlist.png"] = true', "Farming preview listed for Forever")
+assertTrue(io.open(repo .. "/Art/Settings/Forever/farmlist.png", "rb") ~= nil, "Farming preview image")
 for _, code in ipairs({ "enUS", "deDE", "esES", "esMX", "frFR", "itIT", "koKR", "ptBR", "ruRU", "zhCN", "zhTW" }) do
     local strings = read("Localization/" .. code .. ".lua")
     for _, key in ipairs({ "SECTION_FARMING", "FARM_LIST_NAME", "FARM_LIST_DESCRIPTION", "FARM_LIST_TOOLTIP", "FARM_LIST_TOOLTIP_NO_TITLE" }) do
