@@ -41,6 +41,7 @@ Core\ErrorTrace.lua
 Modules\RPMacros.lua
 Modules\FishBobber.lua
 Modules\PvPRoll.lua
+Modules\FarmList.lua
 Settings\ConfigSidebar.lua
 Settings\ConfigScrollBar.lua
 Settings\ConfigOptions.lua

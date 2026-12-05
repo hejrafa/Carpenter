@@ -3,7 +3,9 @@
 -- settings page so they can be rebuilt on any client or account in one click.
 -- Each one is an account-wide (General) macro: checking it on the page
 -- installs (or updates) it, unchecking removes it. A macro with build() writes
--- its body from your bags and is rewritten whenever they change.
+-- its body from your bags and is rewritten whenever they change. A macro with
+-- seed() only starts from that body; after that it's yours to edit, and
+-- checking it again never rewrites it.
 local _, ns = ...
 ns.Private = ns.Private or {}
 
@@ -144,6 +146,7 @@ RPMacros.ProfessionMacros = {
 
 function RPMacros.GetBody(macro)
     if macro.build then return macro.build() end
+    if macro.seed then return macro.seed() end
     return macro.body
 end
 
@@ -159,6 +162,9 @@ function RPMacros.Install(macro)
     end
 
     local index = GetMacroIndexByName(macro.name)
+    if index and index > 0 and macro.seed then
+        return true, "updated"
+    end
     if index and index > 0 then
         local ok = pcall(EditMacro, index, macro.name, macro.icon, RPMacros.GetBody(macro))
         return ok, ok and "updated" or "failed"

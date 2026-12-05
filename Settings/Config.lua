@@ -184,6 +184,7 @@ local ConfigOptions = ns and ns.Private and ns.Private.ConfigOptions or {}
 local EditModeLayout = ns and ns.Private and ns.Private.EditModeLayout or {}
 local RPMacros = ns and ns.Private and ns.Private.RPMacros or {}
 local PvPRoll = ns and ns.Private and ns.Private.PvPRoll or {}
+local FarmList = ns and ns.Private and ns.Private.FarmList or {}
 local sidebarApi = ConfigSidebar.Create and ConfigSidebar.Create({
     Frame = frame,
     L = L,
@@ -680,6 +681,12 @@ local MACRO_SECTIONS = {
         checkPrefix = "CP_PvPMacro_",
         image = GetSettingsImage(nil, "pvproll.png"),
         description = L.PVP_ROLL_DESCRIPTION or "Crack your knuckles and roll for your {hl}enemy{/hl}:\n\n{body}\n\nParty members with Carpenter see the roll at the top of the screen and roll too. Highest roll takes the fight.\n\nCheck it to add the {hl}{name}{/hl} macro to General Macros.",
+    },
+    {
+        title = L.SECTION_FARMING or "Farming",
+        macros = FarmList.Macros or {},
+        checkPrefix = "CP_FarmMacro_",
+        description = L.FARM_LIST_DESCRIPTION or "Keep what you're {hl}farming{/hl} in sight, listed like the quest tracker. Click a name to target the nearest one.\n\nThe list lives in the account-wide {hl}{name}{/hl} macro, which starts out like this:\n\n{body}\n\nEdit the macro to farm anything: each {hl}/tar{/hl} line adds a mob, and a {hl}#{/hl} line names the list. Pressing the macro targets one of them.\n\nCheck it to add the macro to General Macros and show the list. Drag the list by its title. Uncheck it to remove both.",
     },
 }
 
