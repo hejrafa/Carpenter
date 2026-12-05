@@ -20,6 +20,7 @@ local classicOrTBCActionBarVisualFrameNames = Internal.classicOrTBCActionBarVisu
 local cooldownDrawMethods = Internal.cooldownDrawMethods
 local cooldownFrameFunctions = Internal.cooldownFrameFunctions
 local GetManagedTargetForFrame = Internal.GetManagedTargetForFrame
+local HasAccessConstraints = Internal.HasAccessConstraints
 local IsClassicOrTBCClient = Internal.IsClassicOrTBCClient
 local IsCursorWithinFrameBounds = Internal.IsCursorWithinFrameBounds
 local IsEnabled = Internal.IsEnabled
@@ -266,7 +267,7 @@ local function CollectAlphaTargets(root, starts, targets, targetAlpha, depth)
     if not root or depth > 4 then
         return
     end
-    if IsForbiddenFrame(root) or IsMinimapClutterFrame(root) then
+    if IsForbiddenFrame(root) or HasAccessConstraints(root) or IsMinimapClutterFrame(root) then
         return
     end
 
@@ -280,7 +281,8 @@ local function CollectAlphaTargets(root, starts, targets, targetAlpha, depth)
     if root.GetRegions then
         for i = 1, select("#", root:GetRegions()) do
             local region = select(i, root:GetRegions())
-            if region and region.SetAlpha and not IsMinimapClutterFrame(region) then
+            if region and region.SetAlpha and not IsForbiddenFrame(region) and not HasAccessConstraints(region)
+                and not IsMinimapClutterFrame(region) then
                 RememberAlpha(region)
                 local target = TargetAlphaForObject(region, targetAlpha)
                 starts[region] = ReadFrameAlpha(region, target)

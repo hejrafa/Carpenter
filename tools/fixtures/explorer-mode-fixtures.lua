@@ -101,6 +101,22 @@ local playerTexture = { alpha = 1, SetAlpha = function(self, a) self.alpha = a e
 playerFrame.regions = { playerTexture }
 local targetFrame = NewFrame("TargetFrame", UIParent)
 targetFrame.alpha = 0.8
+-- An aura button as AuraContainer makes them on Retail and Forever: it
+-- refuses addons while auras are secret, as in a fight, though IsForbidden
+-- stays false.
+local buffFrame = NewFrame("BuffFrame", UIParent)
+local auraButton = NewFrame(nil, buffFrame)
+local auraIcon = { alpha = 1, SetAlpha = function(self, a) self.alpha = a end, GetAlpha = function(self) return self.alpha end }
+auraButton.regions = { auraIcon }
+for _, method in ipairs({ "GetRegions", "GetChildren", "GetNumChildren", "SetAlpha", "GetAlpha" }) do
+    local original = auraButton[method]
+    auraButton[method] = function(self, ...)
+        if fighting then error("Attempt to access forbidden object from code tainted by an AddOn") end
+        return original(self, ...)
+    end
+end
+function auraButton:CanBeAccessedInContext() return not fighting end
+function auraButton:HasAccessConstraints() return true end
 local mainMenuBar = NewFrame("MainMenuBar", UIParent)
 local actionButton = NewFrame("ActionButton1", mainMenuBar)
 local cooldown = NewCooldown("ActionButton1Cooldown", actionButton)
@@ -212,6 +228,7 @@ check(Faded(playerFrame) and Faded(targetFrame) and playerTexture.alpha < 0.01, 
 check(Faded(actionButton), "action buttons should fade out")
 check(cooldown.draw.SetDrawSwipe == false, "cooldown swipes should hide while faded on Classic")
 check(Visible(Minimap), "the minimap should never fade")
+check(Faded(buffFrame) and Visible(auraButton) and auraIcon.alpha > 0.99, "aura buttons should fade through their parent, not on their own")
 check(ExplorerMode.IsFaded(), "IsFaded should report the faded state")
 check(not ExplorerMode.IsHUDRevealed(), "a faded HUD should not count as revealed")
 
@@ -362,9 +379,18 @@ check(not ExplorerMode.IsHUDRevealed(), "a fight that keeps the HUD faded should
 inCombat = true
 playerHealth = 40
 Fire("UNIT_HEALTH", "player")
-Fire("PLAYER_TARGET_CHANGED")
-Tick(2)
+local refreshed, refreshError = pcall(function()
+    Fire("PLAYER_TARGET_CHANGED")
+    Tick(2)
+end)
+check(refreshed, "refreshing in a fight should leave locked aura buttons alone: " .. tostring(refreshError))
 check(Faded(playerFrame), "health lost in a fight should not bring the HUD back")
+mouseOver[buffFrame] = true
+Tick(1)
+check(Visible(buffFrame) and Visible(auraButton), "hovering the buffs in a fight should show them")
+mouseOver[buffFrame] = nil
+Tick(3)
+check(Faded(buffFrame), "the buffs should fade again after hovering them in a fight")
 mouseOver[playerFrame] = true
 Tick(1)
 check(Visible(playerFrame), "hovering should show a frame in a fight")

@@ -44,12 +44,44 @@ local function IsEditModeSupportedClient()
     return client and (client.isMainline or client.isTBC)
 end
 
+local function IsSecret(value)
+    return Carpenter and Carpenter.Secret and Carpenter.Secret.IsSecret(value) or false
+end
+
+-- Forbidden frames, and frames that refuse addons right now. Aura buttons on
+-- Retail and Forever lock while auras are secret, as in combat, and
+-- IsForbidden doesn't report that; CanBeAccessedInContext does.
 local function IsForbiddenFrame(frameObject)
-    if not frameObject or not frameObject.IsForbidden then
+    if not frameObject then
         return false
     end
-    local ok, forbidden = pcall(frameObject.IsForbidden, frameObject)
-    return ok and forbidden
+
+    if frameObject.IsForbidden then
+        local ok, forbidden = pcall(frameObject.IsForbidden, frameObject)
+        if not ok or IsSecret(forbidden) or forbidden then
+            return true
+        end
+    end
+
+    if frameObject.CanBeAccessedInContext then
+        local ok, canAccess = pcall(frameObject.CanBeAccessedInContext, frameObject)
+        if not ok or IsSecret(canAccess) or not canAccess then
+            return true
+        end
+    end
+
+    return false
+end
+
+-- Objects the game may lock against addons, such as aura buttons. Explorer
+-- Mode leaves their own alpha alone and fades them through their parent, so
+-- hovering in a fight shows them even though they can't be touched then.
+local function HasAccessConstraints(object)
+    if not (object and object.HasAccessConstraints) then
+        return false
+    end
+    local ok, constrained = pcall(object.HasAccessConstraints, object)
+    return not ok or IsSecret(constrained) or constrained == true
 end
 
 local function SafeGetFrameName(frameObject)
@@ -447,6 +479,7 @@ Internal.IsClassicOrTBCClient = IsClassicOrTBCClient
 Internal.IsCursorWithinFrameBounds = IsCursorWithinFrameBounds
 Internal.IsEditModeSupportedClient = IsEditModeSupportedClient
 Internal.IsEnabled = IsEnabled
+Internal.HasAccessConstraints = HasAccessConstraints
 Internal.IsForbiddenFrame = IsForbiddenFrame
 Internal.IsGameEditModeActive = IsGameEditModeActive
 Internal.IsCombatRevealed = IsCombatRevealed
