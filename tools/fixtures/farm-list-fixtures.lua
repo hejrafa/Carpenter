@@ -1,7 +1,8 @@
 #!/usr/bin/env lua
 -- Offline checks for the Farm List: reading the Farm macro, the seed list in
--- every language, the secure rows that target by name, combat, and the
--- hidden-page macro that never overwrites your edits.
+-- every language, the hidden-page macro that never overwrites your edits, the
+-- list in the quest tracker and on its own, and the secure buttons that
+-- target by name and only move out of combat.
 
 local repo = arg and arg[1] or "."
 if repo:sub(-1) == "/" then repo = repo:sub(1, -2) end
@@ -61,25 +62,37 @@ EditMacro = function(index, name, icon, body)
 end
 DeleteMacro = function(index) table.remove(macros, index) end
 
--- Widgets keep what the checks read; every other method is a no-op.
+-- Widgets keep what the checks read; any other method is a no-op, except the
+-- ones the module looks for before it calls them.
 local created = {}
+local lineHeight = 12
 local Widget = {}
+local PROBED = { SetCollapsed = true, PlayAddAnimation = true, ToggleCollapsed = true }
 local function NewWidget(kind, parent, template)
     local widget = setmetatable({
-        kind = kind, parent = parent, template = template,
+        kind = kind, parent = parent, template = template, strata = parent and parent.strata or "MEDIUM",
+        level = parent and (parent.level or 0) + 1 or 0,
         shown = true, attributes = {}, scripts = {}, events = {}, points = {},
     }, Widget)
     created[#created + 1] = widget
     return widget
 end
-Widget.__index = function(self, key)
+Widget.__index = function(_, key)
     local method = rawget(Widget, key)
-    if method then return method end
+    if method or PROBED[key] or not key:match("^%u") then return method end
     return function() end
 end
 function Widget:Show() self.shown = true end
 function Widget:Hide() self.shown = false end
 function Widget:IsShown() return self.shown end
+function Widget:IsVisible()
+    return self.shown and (self.parent == nil or self.parent:IsVisible())
+end
+function Widget:GetParent() return self.parent end
+function Widget:SetParent(parent)
+    self.parent = parent
+    self.strata, self.level = parent.strata, (parent.level or 0) + 1
+end
 function Widget:SetAttribute(key, value) self.attributes[key] = value end
 function Widget:GetAttribute(key) return self.attributes[key] end
 function Widget:SetScript(event, handler) self.scripts[event] = handler end
@@ -87,7 +100,8 @@ function Widget:RegisterEvent(event) self.events[event] = true end
 function Widget:RegisterForClicks(...) self.clicks = { ... } end
 function Widget:SetText(text) self.text = text end
 function Widget:GetText() return self.text end
-function Widget:GetStringHeight() return 12 end
+function Widget:SetTextColor(r, g, b) self.color = { r, g, b } end
+function Widget:GetStringHeight() return lineHeight end
 function Widget:SetHeight(height) self.height = height end
 function Widget:SetSize(width, height) self.width, self.height = width, height end
 function Widget:ClearAllPoints() self.points = {} end
@@ -97,43 +111,96 @@ function Widget:GetPoint(index)
     if not point then return nil end
     return point[1], point[2], point[3], point[4], point[5]
 end
-function Widget:StartMoving() self.moving = true end
-function Widget:StopMovingOrSizing()
-    self.moving = false
-    if self.dropAt then self.points = { self.dropAt } end
+-- A widget's rect is its own, else a line 20 in from its parent's left edge.
+function Widget:GetRect()
+    if self.rect then return self.rect[1], self.rect[2], self.rect[3], self.rect[4] end
+    if self.parent then
+        local left, bottom = self.parent:GetRect()
+        if left then return left + 20, bottom, 240, lineHeight end
+    end
 end
+function Widget:GetLeft() return self.left end
+function Widget:GetEffectiveScale() return 1 end
+function Widget:GetFrameStrata() return self.strata end
+function Widget:SetFrameStrata(strata) self.strata = strata end
+function Widget:GetFrameLevel() return self.level end
+function Widget:SetFrameLevel(level) self.level = level end
+function Widget:StartMoving() self.moving = true end
+function Widget:StopMovingOrSizing() self.moving = false end
 function Widget:SetNormalAtlas(atlas) self.normalAtlas = atlas end
 function Widget:CreateTexture() return NewWidget("Texture", self) end
 function Widget:CreateFontString() return NewWidget("FontString", self) end
-function Widget:GetEffectiveScale() return 1 end
 
-CreateFrame = function(kind, _, parent, template) return NewWidget(kind, parent, template) end
+-- The tracker's section header: text, a minimize button that asks its parent
+-- to collapse, and the shine it plays when a section appears.
+local function NewModuleHeader(parent)
+    local header = NewWidget("Frame", parent, "ObjectiveTrackerModuleHeaderTemplate")
+    header.Text = NewWidget("FontString", header)
+    header.MinimizeButton = NewWidget("Button", header)
+    header.MinimizeButton.scripts.OnClick = function() header:GetParent():ToggleCollapsed() end
+    header.plays = 0
+    header.SetCollapsed = function(self, collapsed) self.collapsedState = collapsed end
+    header.PlayAddAnimation = function(self) self.plays = self.plays + 1 end
+    return header
+end
+
+CreateFrame = function(kind, _, parent, template)
+    if template == "ObjectiveTrackerModuleHeaderTemplate" then return NewModuleHeader(parent) end
+    return NewWidget(kind, parent, template)
+end
 UIParent = NewWidget("Frame")
-
--- =========================
--- Load
--- =========================
 CarpenterDB = {}
-local ns = { Private = {} }
 Carpenter = dofile(repo .. "/tools/fixtures/fixture-carpenter.lua")(Carpenter)
-assert(loadfile(repo .. "/Modules/RPMacros.lua"))("Carpenter", ns)
-assert(loadfile(repo .. "/Modules/FarmList.lua"))("Carpenter", ns)
 
-local RPMacros = assert(ns.Private.RPMacros, "RP macros module did not load")
-local FarmList = assert(ns.Private.FarmList, "Farm List module did not load")
+-- Each load is a fresh client: its own module, list, and buttons.
+local function LoadClient()
+    created = { UIParent }
+    local ns = { Private = {} }
+    assert(loadfile(repo .. "/Modules/RPMacros.lua"))("Carpenter", ns)
+    assert(loadfile(repo .. "/Modules/FarmList.lua"))("Carpenter", ns)
+    local client = {
+        RPMacros = assert(ns.Private.RPMacros, "RP macros module did not load"),
+        FarmList = assert(ns.Private.FarmList, "Farm List module did not load"),
+        created = created,
+    }
+    for _, widget in ipairs(created) do
+        if widget.events.UPDATE_MACROS then client.events = widget end
+        if widget.scripts.OnUpdate then client.watcher = widget end
+    end
+    assertTrue(client.events and client.events.events.PLAYER_ENTERING_WORLD,
+        "the list should follow the macro and load with the world")
+    assertTrue(client.events.events.PLAYER_REGEN_DISABLED and client.events.events.PLAYER_REGEN_ENABLED,
+        "the buttons should catch up around every fight")
+    assertTrue(client.watcher ~= nil, "the list needs a watcher to keep its buttons in place")
+    function client.fire(event) client.events.scripts.OnEvent(client.events, event) end
+    function client.tick() client.watcher.scripts.OnUpdate(client.watcher, 0.2) end
+    -- The secure buttons, in row order, and the ones you can click.
+    function client.clickers()
+        local list = {}
+        for _, widget in ipairs(created) do
+            if widget.template == "SecureActionButtonTemplate" then list[#list + 1] = widget end
+        end
+        return list
+    end
+    function client.shownClickers()
+        local shown = {}
+        for _, clicker in ipairs(client.clickers()) do
+            if clicker.shown then shown[#shown + 1] = clicker end
+        end
+        return shown
+    end
+    return client
+end
+
+-- =========================
+-- A client without the sectioned tracker: a list of its own
+-- =========================
+local classic = LoadClient()
+local FarmList, RPMacros = classic.FarmList, classic.RPMacros
+local fire, tick = classic.fire, classic.tick
 assertEqual(requestedItems[1], 9424, "the seed item should load early so the macro gets its name")
 
-local events
-for _, widget in ipairs(created) do
-    if widget.events.UPDATE_MACROS then events = widget end
-end
-assertTrue(events and events.events.UPDATE_MACROS and events.events.PLAYER_ENTERING_WORLD,
-    "the list should follow the macro and load with the world")
-local function fire(event) events.scripts.OnEvent(events, event) end
-
--- =========================
 -- Parse
--- =========================
 local title, entries = FarmList.Parse(table.concat({
     "#showtooltip",
     "# Ginn-su Sword ",
@@ -157,9 +224,7 @@ assertEqual((FarmList.Parse("#show\n#showtooltip Hearthstone\n/tar Bat")), nil, 
 local noTitle, none = FarmList.Parse(nil)
 assertTrue(noTitle == nil and #none == 0, "no macro, no list")
 
--- =========================
 -- The seed list
--- =========================
 local seedLocales = { "itIT" }
 for code in pairs(FarmList.SeedMobs) do seedLocales[#seedLocales + 1] = code end
 for _, code in ipairs(seedLocales) do
@@ -183,9 +248,7 @@ assertEqual(FarmList.BuildSeedBody("enUS", "Ginn-su Sword"), "#Ginn-su Sword\n" 
 local long = FarmList.BuildSeedBody("enUS", string.rep("x", 200))
 assertEqual(long, FarmList.BuildSeedBody("enUS", ""), "a title too long for the macro is left off")
 
--- =========================
 -- The list follows the macro
--- =========================
 fire("PLAYER_ENTERING_WORLD")
 assertEqual(FarmList.GetFrame(), nil, "no Farm macro, no list")
 
@@ -199,13 +262,14 @@ assertEqual(macros[1].body, FarmList.BuildSeedBody("enUS", "Ginn-su Sword"), "a 
 fire("UPDATE_MACROS")
 
 local list = assert(FarmList.GetFrame(), "the macro should bring up the list")
-assertTrue(list.shown, "the list should show")
+assertTrue(list.shown and list.parent == UIParent, "the list should show on its own")
 assertEqual(list.Header.Text.text, "Ginn-su Sword", "the header shows the list's name")
+assertTrue(list.Header.template == nil, "without the sectioned tracker the list draws its own header")
 
 local function rowsShown()
     local shown = {}
-    for _, widget in ipairs(created) do
-        if widget.template == "SecureActionButtonTemplate" and widget.shown then
+    for _, widget in ipairs(classic.created) do
+        if widget.parent == list and widget.Text and widget ~= list.Header and widget.shown then
             shown[#shown + 1] = widget
         end
     end
@@ -213,15 +277,38 @@ local function rowsShown()
 end
 local rows = rowsShown()
 assertEqual(#rows, 7, "one row per mob")
+local clickers = classic.clickers()
 for index, row in ipairs(rows) do
     local mob = FarmList.SeedMobs.enUS[index]
     assertEqual(row.Text.text, mob, "row " .. index .. " name")
-    assertEqual(row.attributes.type, "macro", "row " .. index .. " runs a macro")
-    assertEqual(row.attributes.macrotext, "/tar " .. mob, "row " .. index .. " targets its mob")
-    assertEqual(row.attributes.useOnKeyDown, false, "row " .. index .. " targets once, on mouse up")
-    assertEqual(row.clicks and row.clicks[1], "LeftButtonUp", "row " .. index .. " answers left clicks")
+    assertTrue(row.template == nil, "row " .. index .. " is plain, so it can follow the tracker")
+    local clicker = assert(clickers[index], "row " .. index .. " needs a button")
+    assertEqual(clicker.parent, UIParent, "row " .. index .. "'s button stays out of the list")
+    assertEqual(clicker.attributes.type, "macro", "row " .. index .. " runs a macro")
+    assertEqual(clicker.attributes.macrotext, "/tar " .. mob, "row " .. index .. " targets its mob")
+    assertEqual(clicker.attributes.useOnKeyDown, false, "row " .. index .. " targets once, on mouse up")
+    assertEqual(clicker.clicks and clicker.clicks[1], "LeftButtonUp", "row " .. index .. " answers left clicks")
 end
 assertEqual(list.height, 26 + 10 + 7 * 12 + 6 * 4, "the list is as tall as the tracker would draw it")
+
+-- The buttons lie over the names once the list has a place on screen.
+assertEqual(#classic.shownClickers(), 0, "no buttons before the list has a place")
+list.rect = { 800, 400, 260, 150 }
+tick()
+assertEqual(#classic.shownClickers(), 7, "a button over every name")
+local first = clickers[1]
+assertEqual(first.points[1][1], "BOTTOMLEFT", "buttons hang off UIParent")
+assertTrue(first.points[1][2] == UIParent and first.points[1][4] == 820 and first.points[1][5] == 400,
+    "the button lies over its name")
+assertTrue(first.width == 240 and first.height == 12, "the button is as big as its name")
+assertTrue(first.strata == list.strata and first.level > list.level, "the button sits just above the list")
+
+-- Hovering a button lights its name.
+assertEqual(rows[1].Text.color[1], 0.8, "names sit in the tracker's grey")
+first.scripts.OnEnter(first)
+assertEqual(rows[1].Text.color[1], 1, "hovering a button lights its name")
+first.scripts.OnLeave(first)
+assertEqual(rows[1].Text.color[1], 0.8, "and leaving dims it again")
 
 -- Your edits: a new list, fewer mobs, and checking the row again keeps them.
 macros[1].body = "#Felcloth\n/tar Jadefire Rogue\n/cast Fireball\n/tar [nodead] Jadefire Felsworn"
@@ -229,8 +316,9 @@ fire("UPDATE_MACROS")
 rows = rowsShown()
 assertEqual(list.Header.Text.text, "Felcloth", "the header follows the macro")
 assertEqual(#rows, 2, "rows for removed mobs hide")
+assertEqual(#classic.shownClickers(), 2, "buttons for removed mobs hide")
 assertEqual(rows[2].Text.text, "Jadefire Felsworn", "rows follow the macro")
-assertEqual(rows[2].attributes.macrotext, "/tar [nodead] Jadefire Felsworn", "rows keep the macro's conditions")
+assertEqual(clickers[2].attributes.macrotext, "/tar [nodead] Jadefire Felsworn", "rows keep the macro's conditions")
 ok, result = RPMacros.Install(macro)
 assertTrue(ok and result == "updated" and edits == 0, "checking again must never rewrite the Farm macro")
 assertTrue(macros[1].body:find("Felcloth", 1, true) ~= nil, "your Farm macro stays as you wrote it")
@@ -239,9 +327,7 @@ macros[1].body = "/tar Jadefire Rogue"
 fire("UPDATE_MACROS")
 assertEqual(list.Header.Text.text, "Farming", "a list without a # line gets a plain name")
 
--- =========================
 -- Combat
--- =========================
 inCombat = true
 macros[1].body = "#Runecloth\n/tar Winterfall Shaman"
 fire("UPDATE_MACROS")
@@ -250,7 +336,7 @@ assertTrue(Carpenter.AfterCombatQueue.FarmList ~= nil, "the list should catch up
 inCombat = false
 Carpenter:RunAfterCombatQueue()
 assertEqual(list.Header.Text.text, "Runecloth", "the list catches up after combat")
-assertEqual(rowsShown()[1].attributes.macrotext, "/tar Winterfall Shaman", "rows catch up after combat")
+assertEqual(clickers[1].attributes.macrotext, "/tar Winterfall Shaman", "buttons catch up after combat")
 
 -- Collapse, like the tracker's minimize button, only out of combat.
 local minimize = assert(list.Header.MinimizeButton, "the header needs the tracker's minimize button")
@@ -260,22 +346,31 @@ assertEqual(#rowsShown(), 1, "the list can't collapse in combat")
 inCombat = false
 minimize.scripts.OnClick(minimize)
 assertEqual(#rowsShown(), 0, "the minimize button collapses the list")
+assertEqual(#classic.shownClickers(), 0, "a collapsed list has no buttons")
 assertEqual(list.height, 26, "a collapsed list is just its header")
 assertEqual(minimize.normalAtlas, "ui-questtrackerbutton-secondary-expand", "a collapsed list offers to expand")
 minimize.scripts.OnClick(minimize)
 assertEqual(#rowsShown(), 1, "the minimize button expands the list again")
+assertEqual(#classic.shownClickers(), 1, "an expanded list gets its buttons back")
 
--- Dragging by the header, and a fight that starts mid-drag.
+-- Dragging by the header; the buttons follow, but not in a fight.
 local header = list.Header
 header.scripts.OnDragStart(header)
 assertTrue(list.moving, "the header drags the list")
-list.dropAt = { "CENTER", UIParent, "CENTER", 40, -30 }
+list.rect = { 600, 300, 260, 50 }
+tick()
+assertEqual(clickers[1].points[1][4], 620, "the buttons follow the list while it moves")
+list.points = { { "CENTER", UIParent, "CENTER", 40, -30 } }
 inCombat = true
 header.scripts.OnDragStop(header)
 assertTrue(list.moving and CarpenterDB.farmListPosition == nil, "a drop in combat waits")
+list.rect = { 500, 300, 260, 50 }
+tick()
+assertEqual(clickers[1].points[1][4], 620, "buttons can't move in combat")
 inCombat = false
 Carpenter:RunAfterCombatQueue()
 assertTrue(not list.moving, "the list drops after combat")
+assertEqual(clickers[1].points[1][4], 520, "the buttons catch up with the drop")
 local saved = CarpenterDB.farmListPosition
 assertTrue(saved and saved.point == "CENTER" and saved.x == 40 and saved.y == -30, "the drop is saved")
 inCombat = true
@@ -289,6 +384,134 @@ ok, result = RPMacros.Remove(macro)
 assertTrue(ok and result == "removed", "unchecking should remove the macro")
 fire("UPDATE_MACROS")
 assertTrue(not list.shown, "the list hides without the macro")
+assertEqual(#classic.shownClickers(), 0, "its buttons go with it")
+
+-- =========================
+-- Retail and Forever: a section at the bottom of the quest tracker
+-- =========================
+local tracker = NewWidget("Frame")
+tracker.strata = "LOW"
+tracker.left = 1000
+tracker.rect = { 1000, 200, 260, 500 }
+tracker.NineSlice = NewWidget("Frame", tracker)
+tracker.NineSlice.left = 970
+tracker.bottomModulePadding = 10
+tracker.moduleSpacing = 10
+tracker.topModulePadding = 38
+tracker.IsCollapsed = function(self) return self.collapsed == true end
+ObjectiveTrackerFrame = tracker
+ObjectiveTrackerManager = {}
+C_XMLUtil = { GetTemplateInfo = function(template)
+    return template == "ObjectiveTrackerModuleHeaderTemplate" and { type = "Frame" } or nil
+end }
+local function touchedTracker()
+    return #tracker.points > 0 or #tracker.NineSlice.points > 0 or tracker.modules ~= nil
+end
+
+local retail = LoadClient()
+macros = {}
+assertTrue(retail.RPMacros.Install(retail.FarmList.Macros[1]), "the Farm macro installs")
+retail.fire("UPDATE_MACROS")
+local section = assert(retail.FarmList.GetFrame(), "the macro should bring up the section")
+assertEqual(section.parent, tracker, "the section lives in the quest tracker")
+local anchor = section.points[1]
+assertTrue(anchor and anchor[1] == "TOPLEFT" and anchor[2] == tracker.NineSlice and anchor[3] == "BOTTOMLEFT",
+    "the section hangs below the tracker's last section")
+assertEqual(anchor[4], 30, "the section lines up with the tracker's sections")
+assertEqual(anchor[5], 0, "the section keeps the tracker's spacing")
+assertEqual(section.Header.template, "ObjectiveTrackerModuleHeaderTemplate", "the section uses the tracker's own header")
+assertEqual(section.Header.Text.text, "Ginn-su Sword", "the header shows the list's name")
+assertEqual(section.Header.plays, 1, "the header shines in like a new section")
+assertTrue(not touchedTracker(), "the tracker itself is never moved or changed")
+for _, clicker in ipairs(retail.clickers()) do
+    assertEqual(clicker.parent, UIParent, "buttons stay out of the tracker, so it never turns protected")
+end
+
+-- Buttons follow the section as the tracker grows and shrinks, out of combat.
+section.rect = { 1000, 100, 260, 150 }
+retail.tick()
+local retailClickers = retail.clickers()
+assertEqual(#retail.shownClickers(), 7, "a button over every name")
+assertEqual(retailClickers[1].points[1][4], 1020, "the button lies over its name")
+assertEqual(retailClickers[1].strata, "LOW", "the buttons share the tracker's strata, below open windows")
+section.rect = { 1000, 60, 260, 150 }
+inCombat = true
+retail.tick()
+assertEqual(retailClickers[1].points[1][5], 100, "buttons can't move in combat")
+inCombat = false
+retail.fire("PLAYER_REGEN_ENABLED")
+assertEqual(retailClickers[1].points[1][5], 60, "buttons catch up as the fight ends")
+-- The game turns on lockdown just after PLAYER_REGEN_DISABLED.
+section.rect = { 1000, 80, 260, 150 }
+retail.fire("PLAYER_REGEN_DISABLED")
+assertEqual(retailClickers[1].points[1][5], 80, "buttons move one last time as a fight starts")
+
+-- Collapsing the whole tracker hides the section too.
+tracker.collapsed = true
+retail.tick()
+assertTrue(not section.shown, "a collapsed tracker hides the section")
+assertEqual(#retail.shownClickers(), 0, "and its buttons")
+tracker.collapsed = false
+retail.tick()
+assertTrue(section.shown and section.parent == tracker, "expanding the tracker brings the section back")
+assertEqual(#retail.shownClickers(), 7, "with its buttons")
+inCombat = true
+tracker.collapsed = true
+retail.tick()
+assertTrue(not section.shown, "the section hides with the tracker in combat too")
+assertEqual(#retail.shownClickers(), 7, "buttons wait for the fight to end")
+inCombat = false
+retail.fire("PLAYER_REGEN_ENABLED")
+assertEqual(#retail.shownClickers(), 0, "then hide")
+tracker.collapsed = false
+retail.tick()
+
+-- With nothing else to track, the tracker hides and the section takes its top.
+tracker.shown = false
+retail.tick()
+assertTrue(section.shown and section.parent == UIParent, "the section stays when the tracker hides")
+anchor = section.points[1]
+assertTrue(anchor[1] == "TOPLEFT" and anchor[2] == tracker and anchor[5] == -38, "the section takes the tracker's top")
+assertEqual(section.strata, "LOW", "the section keeps the tracker's strata on UIParent")
+assertEqual(retailClickers[1].strata, "LOW", "and so do its buttons")
+tracker.shown = true
+retail.tick()
+assertEqual(section.parent, tracker, "the section goes back in the tracker")
+
+-- The section's own minimize button, through the tracker's header.
+local sectionMinimize = section.Header.MinimizeButton
+sectionMinimize.scripts.OnClick(sectionMinimize)
+assertEqual(section.Header.collapsedState, true, "the header shows the section collapsed")
+assertEqual(section.height, 26, "a collapsed section is just its header")
+assertEqual(#retail.shownClickers(), 0, "a collapsed section has no buttons")
+sectionMinimize.scripts.OnClick(sectionMinimize)
+assertEqual(section.Header.collapsedState, false, "and expands again")
+
+-- The tracker's text size: the section lays out again.
+lineHeight = 16
+retail.tick()
+assertEqual(section.height, 26 + 10 + 7 * 16 + 6 * 4, "bigger text, taller section")
+lineHeight = 12
+retail.tick()
+inCombat = true
+lineHeight = 16
+retail.tick()
+assertEqual(section.height, 26 + 10 + 7 * 16 + 6 * 4, "the section lays out again in combat")
+assertEqual(retailClickers[1].height, 12, "but its buttons wait for the fight to end")
+inCombat = false
+retail.fire("PLAYER_REGEN_ENABLED")
+assertEqual(retailClickers[1].height, 16, "then catch up")
+lineHeight = 12
+retail.tick()
+assertTrue(not touchedTracker(), "the tracker itself is never moved or changed")
+
+-- No macro, no section, no buttons.
+assertTrue(retail.RPMacros.Remove(retail.FarmList.Macros[1]), "the Farm macro removes")
+retail.fire("UPDATE_MACROS")
+assertTrue(not section.shown, "the section goes with the macro")
+assertEqual(#retail.shownClickers(), 0, "and its buttons")
+retail.tick()
+assertTrue(not section.shown, "and doesn't come back on its own")
 
 -- =========================
 -- Hidden page and strings

@@ -1,9 +1,11 @@
 --[[ Carpenter - Farm List ]]
 -- A fun extra on the hidden settings page. The account-wide "Farm" macro holds
--- what you're farming, one /tar line per mob, and a list styled like the quest
--- tracker shows their names. Click a name to target the nearest one; press the
--- macro to target any of them. Edit the macro to farm something else, and a
--- "#" line names the list. The list shows while the macro exists.
+-- what you're farming, one /tar line per mob, and a list shows their names in
+-- the quest tracker, below its last section. Click a name to target the
+-- nearest one; press the macro to target any of them. Edit the macro to farm
+-- something else, and a "#" line names the list. The list shows while the
+-- macro exists. Clients without the sectioned tracker get a list of its own
+-- that you drag by its title.
 local _, ns = ...
 ns.Private = ns.Private or {}
 local L = (Carpenter and Carpenter.L) or (ns and ns.L) or {}
@@ -180,10 +182,37 @@ end
 -- =========================
 -- The list
 -- =========================
+-- What you see is plain frames, so it can sit in the tracker and follow it in
+-- combat. Targeting needs secure buttons, and those stay on UIParent, laid
+-- over the names out of combat: inside the tracker they would make its own
+-- frames protected and break its updates in combat. A section of the
+-- tracker's own would taint every quest it updates after it.
 local list
 local rows = {}
+local clickers = {}
 local entries = {}
 local collapsed = false
+local inTracker = false
+local placement
+local lastRect
+local laidOutLineHeight
+
+local function IsUsable(value)
+    local Secret = Carpenter and Carpenter.Secret
+    return type(value) == "number" and not (Secret and Secret.IsSecret(value))
+end
+
+local function HasTemplate(template)
+    return C_XMLUtil and C_XMLUtil.GetTemplateInfo and C_XMLUtil.GetTemplateInfo(template) ~= nil or false
+end
+
+-- Retail and Forever's tracker: sections stacked inside one container.
+local function GetModuleTracker()
+    local tracker = _G.ObjectiveTrackerFrame
+    if _G.ObjectiveTrackerManager and tracker and tracker.NineSlice and type(tracker.IsCollapsed) == "function" then
+        return tracker
+    end
+end
 
 local function SetRowHighlight(row, highlighted)
     local r, g, b = NORMAL_COLOR.r, NORMAL_COLOR.g, NORMAL_COLOR.b
@@ -193,15 +222,60 @@ local function SetRowHighlight(row, highlighted)
 end
 
 local function UpdateCollapseButton()
-    local button = list and list.Header.MinimizeButton
+    local header = list.Header
+    if header.SetCollapsed then
+        header:SetCollapsed(collapsed)
+        return
+    end
+    local button = header.MinimizeButton
     if not button then return end
     local atlas = collapsed and EXPAND_ATLAS or COLLAPSE_ATLAS
     if button.SetNormalAtlas then button:SetNormalAtlas(atlas) end
     if button.SetPushedAtlas then button:SetPushedAtlas(atlas .. "-pressed") end
 end
 
--- Rows, the header and the list hold secure buttons, so they only move,
--- show or hide out of combat.
+-- A region's rect in UIParent's units, or nil when it can't be read.
+local function GetScreenRect(region)
+    local ok, left, bottom, width, height = pcall(region.GetRect, region)
+    if not ok or not (IsUsable(left) and IsUsable(bottom) and IsUsable(width) and IsUsable(height)) then return end
+    local scale = region:GetEffectiveScale() / UIParent:GetEffectiveScale()
+    if not IsUsable(scale) then return end
+    return left * scale, bottom * scale, width * scale, height * scale
+end
+
+-- Lay each secure button over its name. Out of combat only: the game locks
+-- secure buttons in place during a fight.
+local function SyncClickers()
+    if InCombat() then return end
+    local listShown = list and list:IsVisible()
+    for index, clicker in ipairs(clickers) do
+        local row = rows[index]
+        local left, bottom, width, height
+        if listShown and entries[index] and row:IsShown() then
+            left, bottom, width, height = GetScreenRect(row)
+        end
+        if left then
+            clicker:ClearAllPoints()
+            clicker:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", left, bottom)
+            clicker:SetSize(width, height)
+            -- The list's own strata, so windows above the tracker stay on top.
+            clicker:SetFrameStrata(list:GetFrameStrata())
+            clicker:SetFrameLevel(list:GetFrameLevel() + 10)
+            clicker:Show()
+        else
+            clicker:Hide()
+        end
+    end
+end
+
+-- Where the list is on screen, to tell when the buttons need to follow.
+local function GetListRect()
+    if not list:IsVisible() then return "hidden" end
+    local left, bottom, width, height = GetScreenRect(list)
+    if not left then return nil end
+    return string.format("%.1f:%.1f:%.1f:%.1f", left, bottom, width, height)
+end
+
 local function Layout()
     local height = HEADER_HEIGHT
     local previous
@@ -216,7 +290,7 @@ local function Layout()
                 height = height + FROM_HEADER_OFFSET_Y
             end
             local rowHeight = row.Text:GetStringHeight()
-            if not rowHeight or rowHeight <= 0 then rowHeight = 12 end
+            if not IsUsable(rowHeight) or rowHeight <= 0 then rowHeight = 12 end
             row:SetSize(FRAME_WIDTH - BLOCK_OFFSET_X, rowHeight)
             row:Show()
             height = height + rowHeight
@@ -225,8 +299,89 @@ local function Layout()
             row:Hide()
         end
     end
+    laidOutLineHeight = rows[1] and rows[1].Text:GetStringHeight()
     list:SetHeight(height)
     UpdateCollapseButton()
+    SyncClickers()
+    lastRect = not InCombat() and GetListRect() or nil
+end
+
+-- How far the tracker's background reaches left of the tracker.
+local function GetBackgroundInset(tracker)
+    local ok, trackerLeft, backgroundLeft = pcall(function()
+        return tracker:GetLeft(), tracker.NineSlice:GetLeft()
+    end)
+    if ok and IsUsable(trackerLeft) and IsUsable(backgroundLeft) then
+        return trackerLeft - backgroundLeft
+    end
+    return 30 -- Blizzard_ObjectiveTrackerContainer.xml
+end
+
+-- In the tracker, the list sits where its next section would: below the last
+-- one, which the tracker's background ends at. Anchored there, it follows the
+-- tracker by itself, in combat too, and nothing here touches the tracker.
+local function Place()
+    local tracker = inTracker and GetModuleTracker()
+    if not tracker or #entries == 0 then return end
+
+    local where = "tracker"
+    if tracker:IsCollapsed() then
+        where = "collapsed"
+    elseif not tracker:IsShown() then
+        where = "alone"
+    end
+    if where == placement then return end
+    placement = where
+
+    if where == "collapsed" then
+        list:Hide()
+        return
+    end
+    list:ClearAllPoints()
+    if where == "tracker" then
+        list:SetParent(tracker)
+        -- The background ends a little below the last section and reaches past
+        -- the tracker's left edge; the list lines up with the sections.
+        local spacing = (tracker.bottomModulePadding or 10) - (tracker.moduleSpacing or 10)
+        list:SetPoint("TOPLEFT", tracker.NineSlice, "BOTTOMLEFT", GetBackgroundInset(tracker), spacing)
+    else
+        -- With nothing else to track, the tracker hides; the list takes its top.
+        list:SetParent(UIParent)
+        list:SetPoint("TOPLEFT", tracker, "TOPLEFT", 0, -(tracker.topModulePadding or 0))
+    end
+    -- The tracker's strata wherever the list sits, so windows stay above it.
+    -- After the new parent, which hands down its own.
+    list:SetFrameStrata(tracker:GetFrameStrata())
+    list:Show()
+end
+
+local function Watch()
+    if not list or #entries == 0 then return end
+    Place()
+    if rows[1] and rows[1].Text:GetStringHeight() ~= laidOutLineHeight then
+        -- The tracker's text size changed.
+        Layout()
+        return
+    end
+    if InCombat() then return end
+    local rect = GetListRect()
+    if rect and rect ~= lastRect then
+        lastRect = rect
+        SyncClickers()
+    end
+end
+
+local WATCH_INTERVAL = 0.1
+local watcher = CreateFrame and CreateFrame("Frame")
+if watcher then
+    local sinceWatch = 0
+    watcher:Hide()
+    watcher:SetScript("OnUpdate", function(_, elapsed)
+        sinceWatch = sinceWatch + elapsed
+        if sinceWatch < WATCH_INTERVAL then return end
+        sinceWatch = 0
+        Watch()
+    end)
 end
 
 local function SavePosition()
@@ -245,15 +400,13 @@ local function RestorePosition()
         return
     end
 
-    local tracker = _G.ObjectiveTrackerFrame or _G.QuestWatchFrame or _G.WatchFrame
+    local tracker = _G.QuestWatchFrame or _G.WatchFrame or _G.ObjectiveTrackerFrame
     if tracker and UIParent then
         local ok, x, y = pcall(function()
             local scale = tracker:GetEffectiveScale() / UIParent:GetEffectiveScale()
             return tracker:GetLeft() * scale - 20, tracker:GetTop() * scale
         end)
-        local Secret = Carpenter and Carpenter.Secret
-        if ok and type(x) == "number" and type(y) == "number"
-            and not (Secret and (Secret.IsSecret(x) or Secret.IsSecret(y))) then
+        if ok and IsUsable(x) and IsUsable(y) then
             list:SetPoint("TOPRIGHT", UIParent, "BOTTOMLEFT", x, y)
             return
         end
@@ -262,13 +415,7 @@ local function RestorePosition()
 end
 
 local function CreateRow(index)
-    local row = CreateFrame("Button", nil, list, "SecureActionButtonTemplate")
-    -- Act on mouse up only, whatever ActionButtonUseKeyDown says, so a click
-    -- targets once.
-    row:RegisterForClicks("LeftButtonUp")
-    row:SetAttribute("useOnKeyDown", false)
-    row:SetAttribute("type", "macro")
-
+    local row = CreateFrame("Frame", nil, list)
     row.Dash = row:CreateFontString(nil, "ARTWORK", LineFont())
     row.Dash:SetPoint("TOPLEFT", 0, 1)
     row.Dash:SetText(QUEST_DASH or "- ")
@@ -279,44 +426,34 @@ local function CreateRow(index)
     row.Text:SetPoint("RIGHT")
     row.Text:SetJustifyH("LEFT")
     row.Text:SetWordWrap(false)
-
-    row:SetScript("OnEnter", function(self) SetRowHighlight(self, true) end)
-    row:SetScript("OnLeave", function(self) SetRowHighlight(self, false) end)
     SetRowHighlight(row, false)
-
     rows[index] = row
+
+    local clicker = CreateFrame("Button", nil, UIParent, "SecureActionButtonTemplate")
+    -- Act on mouse up only, whatever ActionButtonUseKeyDown says, so a click
+    -- targets once.
+    clicker:RegisterForClicks("LeftButtonUp")
+    clicker:SetAttribute("useOnKeyDown", false)
+    clicker:SetAttribute("type", "macro")
+    clicker:SetScript("OnEnter", function() SetRowHighlight(row, true) end)
+    clicker:SetScript("OnLeave", function() SetRowHighlight(row, false) end)
+    clicker:Hide()
+    clickers[index] = clicker
     return row
 end
 
-local function CreateList()
-    list = CreateFrame("Frame", nil, UIParent)
-    list:SetSize(FRAME_WIDTH, HEADER_HEIGHT)
-    list:SetMovable(true)
-    list:SetClampedToScreen(true)
-    list:Hide()
+-- The tracker's own section header where the client has one; its minimize
+-- button calls the list's ToggleCollapsed.
+local function CreateHeader()
+    if inTracker and HasTemplate("ObjectiveTrackerModuleHeaderTemplate") then
+        local header = CreateFrame("Frame", nil, list, "ObjectiveTrackerModuleHeaderTemplate")
+        header:SetPoint("TOPLEFT")
+        return header
+    end
 
     local header = CreateFrame("Frame", nil, list)
     header:SetSize(FRAME_WIDTH, HEADER_HEIGHT)
     header:SetPoint("TOPLEFT")
-    header:EnableMouse(true)
-    header:RegisterForDrag("LeftButton")
-    header:SetScript("OnDragStart", function()
-        if not InCombat() then list:StartMoving() end
-    end)
-    header:SetScript("OnDragStop", function()
-        local function Drop()
-            list:StopMovingOrSizing()
-            SavePosition()
-        end
-        -- A fight that starts mid-drag drops the list once it ends.
-        if InCombat() then
-            if Carpenter and Carpenter.AfterCombat then Carpenter:AfterCombat("FarmList:drop", Drop) end
-            return
-        end
-        Drop()
-    end)
-    list.Header = header
-
     if HasAtlas(HEADER_ATLAS) then
         local background = header:CreateTexture(nil, "BACKGROUND")
         background:SetAtlas(HEADER_ATLAS, true)
@@ -335,19 +472,57 @@ local function CreateList()
         button:SetSize(16, 16)
         button:SetPoint("RIGHT", 1, 0)
         if button.SetHighlightAtlas then button:SetHighlightAtlas(BUTTON_HIGHLIGHT_ATLAS, "ADD") end
-        button:SetScript("OnClick", function()
-            if InCombat() then return end
-            collapsed = not collapsed
-            Layout()
-        end)
+        button:SetScript("OnClick", function() list:ToggleCollapsed() end)
         header.MinimizeButton = button
     end
+    return header
+end
 
+-- A list of its own, dragged by its title out of combat.
+local function MakeMovable()
+    list:SetMovable(true)
+    local header = list.Header
+    header:EnableMouse(true)
+    header:RegisterForDrag("LeftButton")
+    header:SetScript("OnDragStart", function()
+        if not InCombat() then list:StartMoving() end
+    end)
+    header:SetScript("OnDragStop", function()
+        local function Drop()
+            list:StopMovingOrSizing()
+            SavePosition()
+            SyncClickers()
+        end
+        -- A fight that starts mid-drag drops the list once it ends.
+        if InCombat() then
+            if Carpenter and Carpenter.AfterCombat then Carpenter:AfterCombat("FarmList:drop", Drop) end
+            return
+        end
+        Drop()
+    end)
     RestorePosition()
 end
 
+local function CreateList()
+    inTracker = GetModuleTracker() ~= nil
+    list = CreateFrame("Frame", nil, UIParent)
+    list:SetSize(FRAME_WIDTH, HEADER_HEIGHT)
+    list:SetClampedToScreen(true)
+    list:Hide()
+
+    -- Collapsing hides names, and their buttons can only hide out of combat.
+    function list:ToggleCollapsed()
+        if InCombat() then return end
+        collapsed = not collapsed
+        Layout()
+    end
+
+    list.Header = CreateHeader()
+    if not inTracker then MakeMovable() end
+end
+
 -- Read the macro and show its list, or hide the list when there's nothing to
--- farm. Waits for the end of combat, where the list can't change.
+-- farm. Waits for the end of combat, where the buttons can't change.
 function FarmList.Refresh()
     if InCombat() then
         if Carpenter and Carpenter.AfterCombat then
@@ -360,19 +535,33 @@ function FarmList.Refresh()
     local title, found = FarmList.Parse(body)
     entries = found
     if #found == 0 then
-        if list then list:Hide() end
+        if list then
+            list:Hide()
+            placement = nil
+            SyncClickers()
+        end
+        if watcher then watcher:Hide() end
         return
     end
 
     if not list then CreateList() end
+    local wasShown = list:IsShown()
     list.Header.Text:SetText(title or L.SECTION_FARMING or "Farming")
     for index, entry in ipairs(found) do
         local row = rows[index] or CreateRow(index)
-        row:SetAttribute("macrotext", entry.command)
+        clickers[index]:SetAttribute("macrotext", entry.command)
         row.Text:SetText(entry.name)
     end
+    if inTracker then
+        Place()
+    else
+        list:Show()
+    end
     Layout()
-    list:Show()
+    if not wasShown and list:IsShown() and list.Header.PlayAddAnimation then
+        list.Header:PlayAddAnimation()
+    end
+    if watcher then watcher:Show() end
 end
 
 function FarmList.GetFrame()
@@ -383,5 +572,15 @@ local events = CreateFrame and CreateFrame("Frame")
 if events then
     events:RegisterEvent("PLAYER_ENTERING_WORLD")
     events:RegisterEvent("UPDATE_MACROS")
-    events:SetScript("OnEvent", function() FarmList.Refresh() end)
+    -- The last moment to move the buttons before a fight, and the first after.
+    events:RegisterEvent("PLAYER_REGEN_DISABLED")
+    events:RegisterEvent("PLAYER_REGEN_ENABLED")
+    events:SetScript("OnEvent", function(_, event)
+        if event == "PLAYER_REGEN_DISABLED" or event == "PLAYER_REGEN_ENABLED" then
+            lastRect = nil
+            Watch()
+            return
+        end
+        FarmList.Refresh()
+    end)
 end

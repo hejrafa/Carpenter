@@ -686,7 +686,7 @@ local MACRO_SECTIONS = {
         title = L.SECTION_FARMING or "Farming",
         macros = FarmList.Macros or {},
         checkPrefix = "CP_FarmMacro_",
-        description = L.FARM_LIST_DESCRIPTION or "Keep what you're {hl}farming{/hl} in sight, listed like the quest tracker. Click a name to target the nearest one.\n\nThe list lives in the account-wide {hl}{name}{/hl} macro, which starts out like this:\n\n{body}\n\nEdit the macro to farm anything: each {hl}/tar{/hl} line adds a mob, and a {hl}#{/hl} line names the list. Pressing the macro targets one of them.\n\nCheck it to add the macro to General Macros and show the list. Drag the list by its title. Uncheck it to remove both.",
+        description = L.FARM_LIST_DESCRIPTION or "Keep what you're {hl}farming{/hl} in sight, right with your quests. Click a name to target the nearest one.\n\nThe list lives in the account-wide {hl}{name}{/hl} macro, which starts out like this:\n\n{body}\n\nEdit the macro to farm anything: each {hl}/tar{/hl} line adds a mob, and a {hl}#{/hl} line names the list. Pressing the macro targets one of them.\n\nCheck it to add the macro to General Macros and show the list. Uncheck it to remove both.",
     },
 }
 
