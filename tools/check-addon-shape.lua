@@ -28,6 +28,7 @@ local stateKeys = {
     damageMeterTabSession = true,
     damageMeterTabType = true,
     explorerModeChatWindowRepairVersion = true,
+    farmList = true,
     farmListPosition = true,
     foreverDefaultsResetVersion = true,
     noObjectiveQuestWatches = true,

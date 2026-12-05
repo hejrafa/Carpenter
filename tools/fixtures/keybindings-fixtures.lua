@@ -1,6 +1,7 @@
 #!/usr/bin/env lua
 -- Checks Bindings.xml against what the game needs: a section and a translated
--- name for every binding, and the function each key calls on every client.
+-- name for every binding, and the function each key calls, or the secure
+-- button it clicks, on every client.
 
 local repo = arg and arg[1] or "."
 if repo:sub(-1) == "/" then repo = repo:sub(1, -2) end
@@ -33,14 +34,26 @@ assert(loadfile(repo .. "/Core/Carpenter.lua"))("Carpenter", { Private = {}, L =
 assert(BINDING_HEADER_CARPENTER == "Carpenter", "the Keybindings section should be called Carpenter")
 assert(BINDING_NAME_CARPENTER_EXPLORER_MODE == "Entdeckermodus", "the Explorer Mode key should use the translated option name")
 
-local function IsDefinedOnClient(toc, functionName)
+local function ClientLoads(toc, test)
     for line in read(toc):gmatch("[^\r\n]+") do
         local path = line:gsub("\\", "/")
-        if path:match("%.lua$") and read(path):find("function " .. functionName .. "(", 1, true) then
+        if path:match("%.lua$") and test(read(path)) then
             return true
         end
     end
     return false
+end
+
+local function IsDefinedOnClient(toc, functionName)
+    return ClientLoads(toc, function(source) return source:find("function " .. functionName .. "(", 1, true) ~= nil end)
+end
+
+-- A CLICK binding presses a secure button by its global name.
+local function MakesButtonOnClient(toc, buttonName)
+    return ClientLoads(toc, function(source)
+        return source:find('"' .. buttonName .. '"', 1, true) ~= nil
+            and source:find('"SecureActionButtonTemplate"', 1, true) ~= nil
+    end)
 end
 
 local source = read("Bindings.xml")
@@ -54,6 +67,18 @@ for name, category, body in source:gmatch('<Binding name="([%w_]+)" category="([
     assert(functionName, name .. " should call a global function")
     for _, toc in ipairs(TOCS) do
         assert(IsDefinedOnClient(toc, functionName), toc .. " doesn't load " .. functionName)
+    end
+end
+
+for name, category in source:gmatch('<Binding name="(CLICK [^"]+)" category="([%w_]+)"/>') do
+    count = count + 1
+    assert(category == "BINDING_HEADER_CARPENTER", name .. " should be in the Carpenter section")
+    assert(type(_G["BINDING_NAME_" .. name]) == "string", name .. " has no name in the Keybindings list")
+
+    local buttonName = name:match("^CLICK ([%a_][%w_]*):%a+Button$")
+    assert(buttonName, name .. " should click a named button")
+    for _, toc in ipairs(TOCS) do
+        assert(MakesButtonOnClient(toc, buttonName), toc .. " doesn't make " .. buttonName)
     end
 end
 

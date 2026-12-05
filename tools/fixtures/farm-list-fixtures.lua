@@ -1,8 +1,9 @@
 #!/usr/bin/env lua
--- Offline checks for the Farm List: reading the Farm macro, the seed list in
--- every language, the hidden-page macro that never overwrites your edits, the
--- list in the quest tracker and on its own, the secure buttons that target by
--- name, mark with a skull and only move out of combat, and the tooltip line.
+-- Offline checks for the Farm List: reading the list, the seed list in every
+-- language, the list kept in Carpenter and an old Farm macro taken in once,
+-- the key binding's button, the "+" that adds your target, the list in the
+-- quest tracker and on its own, the secure buttons that target by name, mark
+-- with a skull and only move out of combat, and the tooltip line.
 
 local repo = arg and arg[1] or "."
 if repo:sub(-1) == "/" then repo = repo:sub(1, -2) end
@@ -46,6 +47,15 @@ local CHECK = "[dead][noharm] "
 local CLICK_LINE = "/click CarpenterFarmTarget"
 -- A click on a name: the target let go, its name, a corpse let go, the skull.
 local function RowText(line) return "/cleartarget\n" .. line .. "\n" .. CLEAR_LINE .. MARK end
+-- The key binding: the target let go, the first name, the rest only while no
+-- living enemy is targeted, a corpse let go, the skull.
+local function TargetText(lines)
+    local out = { "/cleartarget" }
+    for index, line in ipairs(lines) do
+        out[#out + 1] = index > 1 and line:gsub("^(%S+) ", "%1 " .. CHECK, 1) or line
+    end
+    return table.concat(out, "\n") .. "\n" .. CLEAR_LINE .. MARK
+end
 
 -- Hidden values: only this sentinel is secret. Like the game's, it errors on
 -- math, length, joining, ordering, indexing and method calls. Plain Lua can't
@@ -63,6 +73,10 @@ issecretvalue = function(value) return rawequal(value, SECRET) end
 -- when it gets a unit on clients without tooltip data.
 local players = {}
 UnitIsPlayer = function(unit) return players[unit] end
+-- Your target, for the "+".
+local targetName
+UnitExists = function(unit) return unit == "target" and targetName ~= nil end
+UnitName = function(unit) if unit == "target" then return targetName end end
 local tooltipName, tooltipUnit
 local tooltipLines = {}
 local function ClearTooltip()
@@ -82,13 +96,14 @@ GameTooltip = {
         _G["GameTooltipTextLeft" .. #tooltipLines] = { GetText = function() return text end }
     end,
     Show = function() end,
+    Hide = function() end,
+    SetOwner = function(self, owner) self.owner = owner end,
+    SetText = function(self, text) self.text = text end,
 }
 
--- Macros: account-wide ones from 1 up, as the game numbers them.
+-- Macros: account-wide ones from 1 up, as the game numbers them. The list
+-- reads an old Farm macro once and may delete it; it never makes or edits one.
 local macros = {}
-local edits = 0
-MAX_ACCOUNT_MACROS = 120
-GetNumMacros = function() return #macros, 0 end
 GetMacroIndexByName = function(name)
     for index, macro in ipairs(macros) do
         if macro.name == name then return index end
@@ -96,18 +111,12 @@ GetMacroIndexByName = function(name)
     return 0
 end
 GetMacroBody = function(index) return macros[index] and macros[index].body end
-CreateMacro = function(name, icon, body, perCharacter)
-    assertTrue(perCharacter == nil, "the Farm macro must be account-wide")
-    assertTrue(#body <= 255, "a new Farm macro must fit in a macro")
-    macros[#macros + 1] = { name = name, icon = icon, body = body }
-    return #macros
+CreateMacro = function() error("the Farm List never makes a macro") end
+EditMacro = function() error("the Farm List never edits a macro") end
+DeleteMacro = function(index)
+    assertTrue(not inCombat, "macros can't be deleted in combat")
+    table.remove(macros, index)
 end
-EditMacro = function(index, name, icon, body)
-    edits = edits + 1
-    macros[index] = { name = name, icon = icon, body = body }
-    return index
-end
-DeleteMacro = function(index) table.remove(macros, index) end
 
 -- Widgets keep what the checks read; any other method is a no-op, except the
 -- ones the module looks for before it calls them.
@@ -208,10 +217,8 @@ Carpenter = dofile(repo .. "/tools/fixtures/fixture-carpenter.lua")(Carpenter)
 local function LoadClient()
     created = { UIParent }
     local ns = { Private = {} }
-    assert(loadfile(repo .. "/Modules/RPMacros.lua"))("Carpenter", ns)
     assert(loadfile(repo .. "/Modules/FarmList.lua"))("Carpenter", ns)
     local client = {
-        RPMacros = assert(ns.Private.RPMacros, "RP macros module did not load"),
         FarmList = assert(ns.Private.FarmList, "Farm List module did not load"),
         created = created,
     }
@@ -220,19 +227,26 @@ local function LoadClient()
         if widget.scripts.OnUpdate then client.watcher = widget end
     end
     assertTrue(client.events and client.events.events.PLAYER_ENTERING_WORLD,
-        "the list should follow the macro and load with the world")
+        "the list should load with the world and read an old Farm macro once macros load")
+    assertTrue(client.events.events.PLAYER_TARGET_CHANGED, "the + should follow your target")
     assertTrue(client.events.events.PLAYER_REGEN_DISABLED and client.events.events.PLAYER_REGEN_ENABLED,
         "the buttons should catch up around every fight")
     assertTrue(client.watcher ~= nil, "the list needs a watcher to keep its buttons in place")
     function client.fire(event) client.events.scripts.OnEvent(client.events, event) end
     function client.tick() client.watcher.scripts.OnUpdate(client.watcher, 0.2) end
-    -- The secure buttons, in row order, and the ones you can click.
+    -- The secure buttons over the names, in row order, and the ones you can
+    -- click; the key binding's button apart.
     function client.clickers()
         local list = {}
         for _, widget in ipairs(created) do
-            if widget.template == "SecureActionButtonTemplate" then list[#list + 1] = widget end
+            if widget.template == "SecureActionButtonTemplate" and widget.name == nil then list[#list + 1] = widget end
         end
         return list
+    end
+    function client.targetButton()
+        for _, widget in ipairs(created) do
+            if widget.name == "CarpenterFarmTarget" then return widget end
+        end
     end
     function client.shownClickers()
         local shown = {}
@@ -248,139 +262,116 @@ end
 -- A client without the sectioned tracker: a list of its own
 -- =========================
 local classic = LoadClient()
-local FarmList, RPMacros = classic.FarmList, classic.RPMacros
+local FarmList = classic.FarmList
 local fire, tick = classic.fire, classic.tick
-assertEqual(requestedItems[1], 9424, "the seed item should load early so the macro gets its name")
+assertEqual(requestedItems[1], 9424, "the seed item should load early so the list gets its name")
 
--- Parse
+-- Parse: a name per line, or a line that targets by name as an old Farm macro
+-- had them.
 local title, entries = FarmList.Parse(table.concat({
     "#showtooltip",
     "# Ginn-su Sword ",
-    "/tar Stonevault Brawler",
+    "  Stonevault Brawler  ",
     "/target [nodead] Shrike Bat",
     "/targetexact [harm][nodead] Stone Steward",
     "/TAR Earthen Sculptor",
     "/cast Fireball",
     "/tar ",
     "/tar [nodead]",
+    "[nodead]",
+    "   ",
     "#Second title",
-}, "\n"))
+}, "\r\n"))
 assertEqual(title, "Ginn-su Sword", "the first # line names the list")
-assertEqual(#entries, 4, "only lines that target by name are listed")
-assertEqual(entries[1].name, "Stonevault Brawler", "/tar line")
+assertEqual(#entries, 4, "only names are listed")
+assertEqual(entries[1].name, "Stonevault Brawler", "a line is a name")
 assertEqual(entries[2].name, "Shrike Bat", "/target drops its conditions from the name")
-assertEqual(entries[2].command, "/target [nodead] Shrike Bat", "a row runs its line as written")
 assertEqual(entries[3].name, "Stone Steward", "/targetexact drops every condition")
 assertTrue(entries[3].exact and not entries[1].exact and not entries[2].exact, "only /targetexact needs the whole name")
 assertEqual(entries[4].name, "Earthen Sculptor", "commands are case-insensitive")
-assertEqual((FarmList.Parse("#show\n#showtooltip Hearthstone\n/tar Bat")), nil, "#show lines don't name the list")
+assertTrue(entries[1].slash == "/target" and entries[4].slash == "/target", "names and /tar lines target with /target")
+assertEqual(entries[3].slash, "/targetexact", "a /targetexact line keeps its command")
+assertEqual((FarmList.Parse("#show\n#showtooltip Hearthstone\nBat")), nil, "#show lines don't name the list")
 local noTitle, none = FarmList.Parse(nil)
-assertTrue(noTitle == nil and #none == 0, "no macro, no list")
+assertTrue(noTitle == nil and #none == 0, "no text, no list")
 
--- The seed list
+-- Format writes the list back as you'd type it.
+local formatted = FarmList.Format(title, entries)
+assertEqual(formatted, "#Ginn-su Sword\nStonevault Brawler\nShrike Bat\n/targetexact Stone Steward\nEarthen Sculptor",
+    "a name per line, the whole-name ones as /targetexact")
+local againTitle, again = FarmList.Parse(formatted)
+assertEqual(againTitle, title, "the title comes back")
+for index, entry in ipairs(entries) do
+    assertTrue(again[index].name == entry.name and again[index].exact == entry.exact and again[index].slash == entry.slash,
+        "entry " .. index .. " comes back")
+end
+assertEqual(FarmList.Format(nil, {}), "", "an empty list is empty text")
+
+-- The key binding's macro: every name, the first living one wins.
+assertEqual(FarmList.BuildTargetText(entries), TargetText({
+    "/target Stonevault Brawler", "/target Shrike Bat", "/targetexact Stone Steward", "/target Earthen Sculptor",
+}), "the binding lets go of the target, skips corpses, stops at the first living mob and marks it")
+local many = {}
+for index = 1, 60 do many[index] = { name = "Mob " .. index, slash = "/target" } end
+assertTrue(#FarmList.BuildTargetText(many) > 255, "the binding's list has no macro limit")
+
+-- The seed list, in every language, with every name.
 local seedLocales = { "itIT" }
 for code in pairs(FarmList.SeedMobs) do seedLocales[#seedLocales + 1] = code end
 for _, code in ipairs(seedLocales) do
     local mobs = FarmList.SeedMobs[code] or FarmList.SeedMobs.enUS
+    assertEqual(#mobs, 7, code .. " seed has all seven mobs")
     for _, name in ipairs({ "", "Ginn-su Sword", "Меч Гинн-су из Ульдамана" }) do
-        local body = FarmList.BuildSeedBody(code, name)
-        assertTrue(#body <= 255, code .. " seed must fit in a macro (" .. #body .. " bytes)")
-        local seedTitle, seeded = FarmList.Parse(body)
-        -- As many mobs as fit with the skull, in order, then the title. After
-        -- the first, each mob only while no living enemy is targeted.
-        local lines = { "/cleartarget" }
-        local fits = 0
-        for index, mob in ipairs(mobs) do
-            lines[#lines + 1] = "/tar " .. (index > 1 and CHECK or "") .. mob
-            if #table.concat(lines, "\n") + 1 + #MARK_LINE > 255 then break end
-            fits = index
-        end
-        local core = table.concat(lines, "\n", 1, fits + 1) .. MARK
-        assertTrue(fits >= 4, code .. " seed should fit at least four mobs (" .. fits .. ")")
-        local roomForTitle = name ~= "" and #core + #name + 2 <= 255
-        assertEqual(seedTitle, roomForTitle and name or nil, code .. " seed title")
-        assertEqual(body, roomForTitle and "#" .. name .. "\n" .. core or core, code .. " seed lets go of the target, skips corpses and marks a living mob")
-        assertEqual(#seeded, fits, code .. " seed lists the mobs that fit")
-        for index = 1, fits do
+        local seedTitle, seeded = FarmList.Parse(FarmList.BuildSeedText(code, name))
+        assertEqual(seedTitle, name ~= "" and name or nil, code .. " seed title")
+        assertEqual(#seeded, #mobs, code .. " seed lists every mob")
+        for index = 1, #mobs do
             assertEqual(seeded[index].name, mobs[index], code .. " seed mob " .. index)
         end
     end
 end
--- Long names leave room for the skull: a mob that would crowd it out is left off.
-FarmList.SeedMobs.xxXX = { string.rep("a", 120), string.rep("b", 120) }
-local crowded = FarmList.BuildSeedBody("xxXX", "")
-FarmList.SeedMobs.xxXX = nil
-assertEqual(crowded, "/cleartarget\n/tar " .. string.rep("a", 120) .. MARK, "the skull line always fits")
-assertEqual(FarmList.BuildSeedBody("itIT", ""), FarmList.BuildSeedBody("enUS", ""), "Italian falls back to English names")
-assertEqual(FarmList.BuildSeedBody("esMX", ""), FarmList.BuildSeedBody("esES", ""), "Latin American Spanish uses the Spanish names")
-assertEqual(FarmList.BuildSeedBody("enUS", "Ginn-su Sword"), "#Ginn-su Sword\n" .. FarmList.BuildSeedBody("enUS", ""), "the title goes on top")
--- The mobs come first: a title that doesn't fit is left off.
-local long = FarmList.BuildSeedBody("enUS", string.rep("x", 200))
-assertEqual(long, FarmList.BuildSeedBody("enUS", ""), "a title too long for the macro is left off")
+assertEqual(FarmList.BuildSeedText("itIT", ""), FarmList.BuildSeedText("enUS", ""), "Italian falls back to English names")
+assertEqual(FarmList.BuildSeedText("esMX", ""), FarmList.BuildSeedText("esES", ""), "Latin American Spanish uses the Spanish names")
+assertEqual(FarmList.BuildSeedText("enUS"), "#Ginn-su Sword\n" .. FarmList.BuildSeedText("enUS", ""), "the item's name goes on top")
+assertEqual(FarmList.SeedMobs.ruRU[1], "Буян из племени Каменного Свода", "Russian keeps the whole names")
 
--- The list follows the macro
+-- Nothing to farm yet: no list, no button for the binding, nothing saved.
 fire("PLAYER_ENTERING_WORLD")
-assertEqual(FarmList.GetFrame(), nil, "no Farm macro, no list")
-
-local macro = assert(FarmList.Macros[1], "the hidden page needs the Farm macro")
-assertEqual(macro.name, "Farm", "macro name")
-assertTrue(#macro.name <= 16 and type(macro.icon) == "number", "macro name and icon")
-
-local ok, result = RPMacros.Install(macro)
-assertTrue(ok and result == "created", "checking the row should create the macro")
-assertEqual(macros[1].body, FarmList.BuildSeedBody("enUS", "Ginn-su Sword"), "a new macro starts with the seed list")
-assertEqual(macros[1].body, table.concat({
-    "#Ginn-su Sword", "/cleartarget",
-    "/tar Stonevault Brawler",
-    "/tar [dead][noharm] Stonevault Mauler",
-    "/tar [dead][noharm] Shadowforge Geologist",
-    "/tar [dead][noharm] Earthen Sculptor",
-    "/tar [dead][noharm] Stonevault Geomancer",
-    MARK_LINE,
-}, "\n"), "the seed stops at the first living mob and marks it with the skull")
-local SEED_COUNT = 5
-
--- Farm macros older Carpenters made, still as they were made, get the new
--- lines; one you've edited stays as you wrote it.
-local SEED_TARS = {
-    "/tar Stonevault Brawler", "/tar Stonevault Mauler", "/tar Shadowforge Geologist", "/tar Earthen Sculptor",
-    "/tar Stonevault Geomancer", "/tar Stone Steward", "/tar Shrike Bat",
-}
-assertEqual(FarmList.BuildSeedBody("enUS", "Ginn-su Sword", "click"),
-    "#Ginn-su Sword\n" .. table.concat(SEED_TARS, "\n") .. "\n" .. CLICK_LINE, "the macro with the click, as it was made")
-assertEqual(FarmList.BuildSeedBody("enUS", "Ginn-su Sword", "skull"),
-    "#Ginn-su Sword\n" .. CLEAR .. table.concat(SEED_TARS, "\n") .. MARK, "the macro with the skull, as it was made")
-assertEqual(FarmList.BuildSeedBody("enUS", "Ginn-su Sword", "first"),
-    "#Ginn-su Sword\n" .. table.concat(SEED_TARS, "\n"), "the first macro, as it was made")
-local seeded = macros[1].body
-for _, format in ipairs({ "first", "skull", "click" }) do
-    for _, old in ipairs({ { "enUS", "Ginn-su Sword" }, { "enUS", "" }, { "ruRU", "" }, { "deDE", "Ginn-su-Schwert" } }) do
-        macros[1].body = FarmList.BuildSeedBody(old[1], old[2], format)
-        local before = edits
-        fire("UPDATE_MACROS")
-        assertEqual(macros[1].body, FarmList.BuildSeedBody(old[1], old[2]), old[1] .. " " .. format .. " Farm macro gets the new lines")
-        assertEqual(edits, before + 1, old[1] .. " " .. format .. " Farm macro is edited once")
-        assertEqual(macros[1].name, "Farm", "the upgrade keeps the macro's name")
-        fire("UPDATE_MACROS")
-        assertEqual(edits, before + 1, old[1] .. " " .. format .. " an upgraded macro is left alone after")
-    end
-end
-macros[1] = { name = "Farm", icon = 134400, body = FarmList.BuildSeedBody("enUS", "Ginn-su Sword", "skull") }
-GetMacroInfo = function(index) return macros[index].name, macros[index].icon, macros[index].body end
 fire("UPDATE_MACROS")
-GetMacroInfo = nil
-assertEqual(macros[1].icon, 134400, "the upgrade keeps an icon you picked")
-local yours = FarmList.BuildSeedBody("enUS", "Ginn-su Sword", "skull") .. "\n/tar Kobold Tunneler"
-macros[1].body = yours
-local before = edits
-fire("UPDATE_MACROS")
-assertTrue(macros[1].body == yours and edits == before, "an old Farm macro you edited stays as you wrote it")
-macros[1].body = seeded
-edits = 0
-fire("UPDATE_MACROS")
-fire("UPDATE_MACROS")
+assertEqual(FarmList.GetFrame(), nil, "no list until you check it")
+assertEqual(classic.targetButton(), nil, "no binding button without names")
+assertEqual(CarpenterDB.farmList, nil, "nothing is saved until you check the list")
+assertTrue(not FarmList.IsEnabled() and FarmList.GetText() == "", "the list starts off and empty")
 
-local list = assert(FarmList.GetFrame(), "the macro should bring up the list")
+-- Checking the list starts it with the seed, account-wide in CarpenterDB.
+local changes = 0
+FarmList.SetChangeCallback(function() changes = changes + 1 end)
+FarmList.SetEnabled(true)
+assertEqual(changes, 1, "the settings page hears of the change")
+local seededText = table.concat({
+    "#Ginn-su Sword",
+    "Stonevault Brawler", "Stonevault Mauler", "Shadowforge Geologist", "Earthen Sculptor",
+    "Stonevault Geomancer", "Stone Steward", "Shrike Bat",
+}, "\n")
+assertTrue(CarpenterDB.farmList and CarpenterDB.farmList.enabled == true, "the list is saved as on")
+assertEqual(CarpenterDB.farmList.text, seededText, "a new list starts with the seed")
+assertEqual(FarmList.GetText(), seededText, "the text box shows the list")
+local SEED_COUNT = 7
+local SEED_LINES = {}
+for index, mob in ipairs(FarmList.SeedMobs.enUS) do SEED_LINES[index] = "/target " .. mob end
+
+-- The key binding presses a hidden button that runs the whole list.
+assertEqual(FarmList.BindingName, "CLICK CarpenterFarmTarget:LeftButton", "the binding clicks the list's button")
+local binding = assert(classic.targetButton(), "the list needs a button for the binding")
+assertEqual(_G.CarpenterFarmTarget, binding, "a binding finds its button by name")
+assertTrue(binding.parent == nil and binding.template == "SecureActionButtonTemplate", "a secure button of its own")
+assertEqual(binding.attributes.type, "macro", "the binding runs a macro")
+assertEqual(binding.attributes.macrotext, TargetText(SEED_LINES), "the binding runs the whole list")
+assertTrue(binding.clicks and binding.clicks[1] == "AnyUp" and binding.clicks[2] == "AnyDown",
+    "the binding answers the key's press or release")
+assertEqual(binding.attributes.useOnKeyDown, nil, "the binding follows the game's key down setting, like action buttons")
+
+local list = assert(FarmList.GetFrame(), "checking the list should bring it up")
 assertTrue(list.shown and list.parent == UIParent, "the list should show on its own")
 assertEqual(list.Header.Text.text, "Ginn-su Sword", "the header shows the list's name")
 assertTrue(list.Header.template == nil, "without the sectioned tracker the list draws its own header")
@@ -404,7 +395,7 @@ for index, row in ipairs(rows) do
     local clicker = assert(clickers[index], "row " .. index .. " needs a button")
     assertEqual(clicker.parent, UIParent, "row " .. index .. "'s button stays out of the list")
     assertEqual(clicker.attributes.type, "macro", "row " .. index .. " runs a macro")
-    assertEqual(clicker.attributes.macrotext, RowText("/tar " .. mob), "row " .. index .. " targets its mob, never a corpse, and marks it")
+    assertEqual(clicker.attributes.macrotext, RowText("/target " .. mob), "row " .. index .. " targets its mob, never a corpse, and marks it")
     assertEqual(clicker.attributes.useOnKeyDown, false, "row " .. index .. " targets once, on mouse up")
     assertEqual(clicker.clicks and clicker.clicks[1], "LeftButtonUp", "row " .. index .. " answers left clicks")
 end
@@ -497,7 +488,7 @@ for _, read in ipairs(hiddenReads) do
     local target, method, what = read[1], read[2], read[3]
     local original = rawget(target, method)
     target[method] = read[4]
-    fire("UPDATE_MACROS")
+    FarmList.Refresh()
     assertEqual(#classic.shownClickers(), 0, "no buttons while the game hides " .. what)
     tick()
     target[method] = original
@@ -505,45 +496,101 @@ for _, read in ipairs(hiddenReads) do
     assertEqual(#classic.shownClickers(), SEED_COUNT, "the buttons come back once it shows " .. what)
 end
 
--- Your edits: a new list, fewer mobs, and checking the row again keeps them.
-macros[1].body = "#Felcloth\n/tar Jadefire Rogue\n/cast Fireball\n/tar [nodead] Jadefire Felsworn"
-fire("UPDATE_MACROS")
+-- Your edits: a new list, fewer mobs. Typing in the text box changes the list
+-- as you go; the box doesn't hear its own typing back.
+changes = 0
+FarmList.SetText("#Felcloth\nJadefire Rogue\n/cast Fireball\n/tar [nodead] Jadefire Felsworn", true)
+assertEqual(changes, 0, "the text box isn't handed back what it typed")
 rows = rowsShown()
-assertEqual(list.Header.Text.text, "Felcloth", "the header follows the macro")
+assertEqual(list.Header.Text.text, "Felcloth", "the header follows the text")
 assertEqual(#rows, 2, "rows for removed mobs hide")
 assertEqual(#classic.shownClickers(), 2, "buttons for removed mobs hide")
-assertEqual(rows[2].Text.text, "Jadefire Felsworn", "rows follow the macro")
-assertEqual(clickers[2].attributes.macrotext, RowText("/tar Jadefire Felsworn"),
-    "a click targets its name whatever the macro's conditions, which test the target you had")
-ok, result = RPMacros.Install(macro)
-assertTrue(ok and result == "updated" and edits == 0, "checking again must never rewrite the Farm macro")
-assertTrue(macros[1].body:find("Felcloth", 1, true) ~= nil, "your Farm macro stays as you wrote it")
+assertEqual(rows[2].Text.text, "Jadefire Felsworn", "rows follow the text")
+assertEqual(clickers[2].attributes.macrotext, RowText("/target Jadefire Felsworn"),
+    "a click targets its name whatever conditions its line had")
+assertEqual(binding.attributes.macrotext, TargetText({ "/target Jadefire Rogue", "/target Jadefire Felsworn" }),
+    "the binding follows the text")
 
-macros[1].body = "/tar Jadefire Rogue"
-fire("UPDATE_MACROS")
+-- Unchecking keeps the text for next time, and checking brings it back as it was.
+FarmList.SetEnabled(false)
+assertTrue(not list.shown and #classic.shownClickers() == 0, "an unchecked list hides with its buttons")
+assertEqual(binding.attributes.macrotext, nil, "the binding does nothing while the list is off")
+assertTrue(CarpenterDB.farmList.enabled == false and CarpenterDB.farmList.text:find("Felcloth", 1, true) ~= nil,
+    "the text is kept")
+FarmList.SetEnabled(true)
+assertEqual(list.Header.Text.text, "Felcloth", "checking again keeps your list, never the seed")
+assertEqual(#rowsShown(), 2, "with its names")
+
+FarmList.SetText("Jadefire Rogue")
 assertEqual(list.Header.Text.text, "Farming", "a list without a # line gets a plain name")
 assertEqual(FarmList.GetTooltipLine("Jadefire Rogue"), SKULL_ICON .. "On your farm list", "a list without a name still says so")
 
-macros[1].body = "#Felcloth\n/tar Jadefire\n/targetexact Xorothian"
-fire("UPDATE_MACROS")
-assertTrue(FarmList.GetTooltipLine("Jadefire Shadowstalker") ~= nil, "/tar finds a name by its start")
+FarmList.SetText("#Felcloth\nJadefire\n/targetexact Xorothian")
+assertTrue(FarmList.GetTooltipLine("Jadefire Shadowstalker") ~= nil, "a name finds a mob by its start, like /tar")
 assertEqual(FarmList.GetTooltipLine("Xorothian Dreadsteed"), nil, "/targetexact needs the whole name")
 assertTrue(FarmList.GetTooltipLine("Xorothian") ~= nil, "/targetexact finds the whole name")
 assertEqual(clickers[2].attributes.macrotext, RowText("/targetexact Xorothian"), "a click keeps its name's command")
 assertEqual(FarmList.GetTooltipLine("Fel Jadefire"), nil, "a name only matches from its start")
-macros[1].body = "/tar Jadefire Rogue"
-fire("UPDATE_MACROS")
+
+FarmList.SetText("")
+assertTrue(not list.shown and #classic.shownClickers() == 0, "an empty list hides")
+assertEqual(binding.attributes.macrotext, nil, "and the binding does nothing")
+FarmList.SetText("Jadefire Rogue")
+assertTrue(list.shown, "a name brings it back")
+
+-- The "+" on the header adds your target: a mob whose name the game shows.
+local add = assert(list.Header.AddButton, "the header needs a + button")
+assertTrue(add.parent == list.Header and add.template == nil, "the + is a plain button on the header")
+local function targetChanged(name, player)
+    targetName, players.target = name, player
+    fire("PLAYER_TARGET_CHANGED")
+    return add.shown
+end
+assertTrue(not targetChanged(nil), "no target, no +")
+assertTrue(targetChanged("Kobold Tunneler", false), "a mob that isn't on the list gets a +")
+assertEqual(add.unitName, "Kobold Tunneler", "the + knows whom it adds")
+add.scripts.OnEnter(add)
+assertTrue(GameTooltip.owner == add and GameTooltip.text == "Add Kobold Tunneler", "its tooltip says whom it adds")
+add.scripts.OnLeave(add)
+assertTrue(not targetChanged("Jadefire Rogue", false), "a mob already on the list gets no +")
+assertTrue(not targetChanged("jadefire rogue scout", false), "nor one the list finds by its start")
+assertTrue(not targetChanged("Kobold Tunneler", true), "players get no +")
+assertTrue(not targetChanged("Kobold Tunneler", SECRET), "nor a target the game won't say is a player")
+assertTrue(not targetChanged(SECRET, false), "nor a mob whose name the game hides")
+assertTrue(targetChanged("Kobold Tunneler", false), "the + comes back")
+changes = 0
+add.scripts.OnClick(add)
+assertEqual(FarmList.GetText(), "Jadefire Rogue\nKobold Tunneler", "the + adds a line with the name")
+assertEqual(changes, 1, "the text box hears of it")
+assertEqual(#rowsShown(), 2, "the new name shows on the list")
+assertEqual(clickers[2].attributes.macrotext, RowText("/target Kobold Tunneler"), "and gets a button")
+assertTrue(not add.shown, "a name that's on the list now gets no +")
+FarmList.AddName("Kobold Tunneler")
+assertEqual(FarmList.GetText(), "Jadefire Rogue\nKobold Tunneler", "a name is never added twice")
+FarmList.SetText("Jadefire Rogue\n")
+FarmList.AddName("Kobold Tunneler")
+assertEqual(FarmList.GetText(), "Jadefire Rogue\nKobold Tunneler", "a trailing line break isn't doubled")
+FarmList.SetText("Jadefire Rogue")
+assertTrue(targetChanged("Kobold Tunneler", false), "the + is back for a name taken off")
+inCombat = true
+fire("PLAYER_REGEN_DISABLED")
+targetName = SECRET
+fire("PLAYER_TARGET_CHANGED")
+assertTrue(not add.shown, "a fight that hides names hides the +")
+inCombat = false
+targetChanged(nil)
 
 -- Combat
 inCombat = true
-macros[1].body = "#Runecloth\n/tar Winterfall Shaman"
-fire("UPDATE_MACROS")
+FarmList.SetText("#Runecloth\nWinterfall Shaman")
 assertEqual(list.Header.Text.text, "Farming", "the list can't change in combat")
+assertEqual(binding.attributes.macrotext, TargetText({ "/target Jadefire Rogue" }), "nor the binding")
 assertTrue(Carpenter.AfterCombatQueue.FarmList ~= nil, "the list should catch up after combat")
 inCombat = false
 Carpenter:RunAfterCombatQueue()
 assertEqual(list.Header.Text.text, "Runecloth", "the list catches up after combat")
-assertEqual(clickers[1].attributes.macrotext, RowText("/tar Winterfall Shaman"), "buttons catch up after combat")
+assertEqual(clickers[1].attributes.macrotext, RowText("/target Winterfall Shaman"), "buttons catch up after combat")
+assertEqual(binding.attributes.macrotext, TargetText({ "/target Winterfall Shaman" }), "the binding catches up after combat")
 
 -- Collapse, like the tracker's minimize button, only out of combat.
 local minimize = assert(list.Header.MinimizeButton, "the header needs the tracker's minimize button")
@@ -586,12 +633,104 @@ header.scripts.OnDragStart(header)
 assertTrue(not list.moving, "the list can't start moving in combat")
 inCombat = false
 
--- Unchecking the row removes the macro, and the list goes with it.
-ok, result = RPMacros.Remove(macro)
-assertTrue(ok and result == "removed", "unchecking should remove the macro")
-fire("UPDATE_MACROS")
-assertTrue(not list.shown, "the list hides without the macro")
+-- Unchecking the list hides it.
+FarmList.SetEnabled(false)
+assertTrue(not list.shown, "an unchecked list hides")
 assertEqual(#classic.shownClickers(), 0, "its buttons go with it")
+targetName = "Kobold Tunneler"
+fire("PLAYER_TARGET_CHANGED")
+assertTrue(not add.shown, "an unchecked list offers no +")
+targetName = nil
+
+-- =========================
+-- A Farm macro from before the list lived in Carpenter
+-- =========================
+-- Macros load after the world. A Farm macro Carpenter made becomes the list
+-- once; the macro goes unless you wrote other lines into it.
+local SEED_BODY_LINES = { "#Ginn-su Sword" }
+for _, line in ipairs(SEED_LINES) do SEED_BODY_LINES[#SEED_BODY_LINES + 1] = line:gsub("^/target", "/tar") end
+local function OldMacro(before, after)
+    local lines = {}
+    for _, line in ipairs(before or {}) do lines[#lines + 1] = line end
+    lines[#lines + 1] = SEED_BODY_LINES[1]
+    for index = 2, #SEED_BODY_LINES do lines[#lines + 1] = SEED_BODY_LINES[index] end
+    for _, line in ipairs(after or {}) do lines[#lines + 1] = line end
+    return table.concat(lines, "\n")
+end
+local function Import(body)
+    CarpenterDB = {}
+    macros = {}
+    local client = LoadClient()
+    client.fire("PLAYER_ENTERING_WORLD")
+    macros = { { name = "Dance", body = "/dance" }, { name = "Farm", body = body }, { name = "Fish", body = "/cast Fishing" } }
+    client.fire("UPDATE_MACROS")
+    return client
+end
+local function macroNames()
+    local names = {}
+    for _, macro in ipairs(macros) do names[#names + 1] = macro.name end
+    return table.concat(names, ",")
+end
+
+-- As 2690c9a made it: each name after the first only while no living enemy
+-- is targeted.
+local function CheckedMacro(clearDead)
+    local lines = { "#Ginn-su Sword", "/cleartarget", SEED_BODY_LINES[2] }
+    for index = 3, #SEED_BODY_LINES do lines[#lines + 1] = (SEED_BODY_LINES[index]:gsub("^/tar ", "/tar " .. CHECK)) end
+    if clearDead then lines[#lines + 1] = CLEAR_LINE end
+    lines[#lines + 1] = MARK_LINE
+    return table.concat(lines, "\n")
+end
+local imported = {
+    { "with the click", OldMacro(nil, { CLICK_LINE }) },
+    { "with the click and Windows line breaks", (OldMacro(nil, { CLICK_LINE }):gsub("\n", "\r\n")) },
+    { "with the skull", "#Ginn-su Sword\n" .. CLEAR .. table.concat(SEED_BODY_LINES, "\n", 2) .. MARK },
+    { "with the check on each name", CheckedMacro(false) },
+    { "that lets go of corpses", CheckedMacro(true) },
+}
+for _, case in ipairs(imported) do
+    local client = Import(case[2])
+    local saved = CarpenterDB.farmList
+    assertTrue(saved and saved.enabled == true, "a Farm macro " .. case[1] .. " becomes a checked list")
+    assertEqual(saved.text, seededText, "a Farm macro " .. case[1] .. " keeps its title and names")
+    assertEqual(macroNames(), "Dance,Fish", "a Farm macro " .. case[1] .. " goes, and only it")
+    assertTrue(client.FarmList.GetFrame() and client.FarmList.GetFrame().shown, "the list shows right away")
+    assertEqual(client.targetButton().attributes.macrotext, TargetText(SEED_LINES), "and the binding runs it")
+end
+
+-- One you wrote other lines into becomes the list and stays.
+local yours = OldMacro(nil, { "/cast Fireball", MARK_LINE })
+local client = Import(yours)
+assertEqual(CarpenterDB.farmList.text, seededText, "a Farm macro with your lines becomes the list")
+assertEqual(macroNames(), "Dance,Farm,Fish", "and stays")
+assertEqual(macros[2].body, yours, "as you wrote it")
+-- Once: the list is yours from then on.
+client.FarmList.SetText("Kobold Tunneler")
+client.fire("UPDATE_MACROS")
+client.fire("PLAYER_ENTERING_WORLD")
+assertEqual(CarpenterDB.farmList.text, "Kobold Tunneler", "a Farm macro is only read once")
+client.FarmList.SetEnabled(false)
+client.fire("UPDATE_MACROS")
+assertTrue(not client.FarmList.IsEnabled(), "an unchecked list stays unchecked")
+
+-- A Farm macro Carpenter didn't make is yours alone.
+for _, body in ipairs({ OldMacro(), "#Ore\n/cast Find Minerals" }) do
+    Import(body)
+    assertEqual(CarpenterDB.farmList, nil, "a Farm macro without the skull or click isn't read")
+    assertEqual(macroNames(), "Dance,Farm,Fish", "and stays")
+end
+
+-- In combat the macro waits.
+CarpenterDB = {}
+macros = {}
+client = LoadClient()
+macros = { { name = "Farm", body = OldMacro(nil, { CLICK_LINE }) } }
+inCombat = true
+client.fire("UPDATE_MACROS")
+assertTrue(CarpenterDB.farmList == nil and #macros == 1, "a Farm macro is read after combat")
+inCombat = false
+Carpenter:RunAfterCombatQueue()
+assertTrue(CarpenterDB.farmList ~= nil and #macros == 0, "and then it becomes the list")
 
 -- =========================
 -- Retail and Forever: a section at the bottom of the quest tracker
@@ -626,10 +765,11 @@ local retail = LoadClient()
 assertEqual(#postCalls, 1, "tooltip data clients get one post call")
 assertEqual(postCalls[1].dataType, Enum.TooltipDataType.Unit, "for unit tooltips")
 assertEqual(GameTooltip.hooks.OnTooltipSetUnit, nil, "and no second hook")
+CarpenterDB = {}
 macros = {}
-assertTrue(retail.RPMacros.Install(retail.FarmList.Macros[1]), "the Farm macro installs")
-retail.fire("UPDATE_MACROS")
-local section = assert(retail.FarmList.GetFrame(), "the macro should bring up the section")
+retail.fire("PLAYER_ENTERING_WORLD")
+retail.FarmList.SetEnabled(true)
+local section = assert(retail.FarmList.GetFrame(), "checking the list should bring up the section")
 assertEqual(section.parent, tracker, "the section lives in the quest tracker")
 local anchor = section.points[1]
 assertTrue(anchor and anchor[1] == "TOPLEFT" and anchor[2] == tracker.NineSlice and anchor[3] == "BOTTOMLEFT",
@@ -650,7 +790,15 @@ tooltipName, tooltipUnit = SECRET, "target"
 postCalls[1].callback(GameTooltip)
 assertEqual(#tooltipLines, 0, "a hidden name on a unit frame's tooltip gets nothing")
 ClearTooltip()
-assertEqual(retail.clickers()[SEED_COUNT].attributes.macrotext, RowText("/tar Stonevault Geomancer"), "a click targets and marks with a skull")
+assertEqual(retail.clickers()[5].attributes.macrotext, RowText("/target Stonevault Geomancer"), "a click targets and marks with a skull")
+assertEqual(retail.targetButton().attributes.macrotext, TargetText(SEED_LINES), "the binding runs the whole list")
+local sectionAdd = assert(section.Header.AddButton, "the tracker's header gets the + too")
+assertEqual(sectionAdd.points[1][2], section.Header.MinimizeButton, "the + sits next to the minimize button")
+targetName, players.target = "Kobold Tunneler", false
+retail.fire("PLAYER_TARGET_CHANGED")
+assertTrue(sectionAdd.shown, "the + shows for a mob in the tracker too")
+targetName = nil
+retail.fire("PLAYER_TARGET_CHANGED")
 for _, clicker in ipairs(retail.clickers()) do
     assertEqual(clicker.parent, UIParent, "buttons stay out of the tracker, so it never turns protected")
 end
@@ -792,10 +940,9 @@ lineHeight = 12
 retail.tick()
 assertTrue(not touchedTracker(), "the tracker itself is never moved or changed")
 
--- No macro, no section, no buttons.
-assertTrue(retail.RPMacros.Remove(retail.FarmList.Macros[1]), "the Farm macro removes")
-retail.fire("UPDATE_MACROS")
-assertTrue(not section.shown, "the section goes with the macro")
+-- Unchecked, no section, no buttons.
+retail.FarmList.SetEnabled(false)
+assertTrue(not section.shown, "the section goes when the list is unchecked")
 assertEqual(#retail.shownClickers(), 0, "and its buttons")
 retail.tick()
 assertTrue(not section.shown, "and doesn't come back on its own")
@@ -804,28 +951,42 @@ assertTrue(not section.shown, "and doesn't come back on its own")
 -- Hidden page and strings
 -- =========================
 local config = read("Settings/Config.lua")
-assertContains(config, "macros = FarmList.Macros or {}", "Farming section on the hidden page")
-assertContains(config, 'checkPrefix = "CP_FarmMacro_"', "Farming section checkboxes")
-assertContains(config, 'image = GetSettingsImage(nil, "farmlist.png")', "Farming section preview")
+assertTrue(not config:find("FarmList.Macros", 1, true), "the hidden page makes no Farm macro")
+assertContains(config, 'name = "CP_FarmListCheck"', "Farming section checkbox")
+assertContains(config, "isChecked = function() return FarmList.IsEnabled() end", "the checkbox shows whether the list is on")
+assertContains(config, "FarmList.SetEnabled(checked)", "the checkbox turns the list on and off")
+assertContains(config, "widgets[#widgets + 1] = CreateFarmListEditor()", "a text box for the list")
+assertContains(config, "if userInput then FarmList.SetText(self:GetText(), true) end", "typing changes the list")
+assertContains(config, "FarmList.SetChangeCallback(", "the text box follows the +")
+assertContains(config, "GetBindingKey(FarmList.BindingName)", "the sidebar names the bound key")
+assertContains(config, 'local FARM_LIST_IMAGE = GetSettingsImage(nil, "farmlist.png")', "Farming section preview")
 assertContains(config, '["farmlist.png"] = true', "Farming preview listed for Forever")
 assertTrue(io.open(repo .. "/Art/Settings/Forever/farmlist.png", "rb") ~= nil, "Farming preview image")
+assertContains(read("Bindings.xml"), '<Binding name="' .. FarmList.BindingName .. '" category="BINDING_HEADER_CARPENTER"/>',
+    "the binding is under Key Bindings, Carpenter")
+assertContains(read("Core/Carpenter.lua"), '_G["BINDING_NAME_' .. FarmList.BindingName .. '"] = L.FARM_LIST_BINDING',
+    "the binding has a name")
 for _, code in ipairs({ "enUS", "deDE", "esES", "esMX", "frFR", "itIT", "koKR", "ptBR", "ruRU", "zhCN", "zhTW" }) do
     local strings = read("Localization/" .. code .. ".lua")
-    for _, key in ipairs({ "SECTION_FARMING", "FARM_LIST_NAME", "FARM_LIST_DESCRIPTION", "FARM_LIST_TOOLTIP", "FARM_LIST_TOOLTIP_NO_TITLE" }) do
+    for _, key in ipairs({ "SECTION_FARMING", "FARM_LIST_NAME", "FARM_LIST_DESCRIPTION", "FARM_LIST_TOOLTIP",
+        "FARM_LIST_TOOLTIP_NO_TITLE", "FARM_LIST_BINDING", "FARM_LIST_ADD" }) do
         assertContains(strings, "L." .. key .. " = ", code .. " " .. key)
     end
     local description = strings:match('L%.FARM_LIST_DESCRIPTION = "(.-)"\n')
-    for _, needle in ipairs({ "{name}", "{hl}/tar{/hl}", "{hl}#{/hl}" }) do
+    for _, needle in ipairs({ "{key}", "{hl}#{/hl}", "{hl}+{/hl}" }) do
         assertContains(description, needle, code .. " FARM_LIST_DESCRIPTION " .. needle)
     end
-    -- The sidebar has room for a short text under the preview, not the
-    -- whole macro.
+    for _, gone in ipairs({ "{name}", "{body}", "/tar" }) do
+        assertTrue(not description:find(gone, 1, true), code .. " FARM_LIST_DESCRIPTION no longer has " .. gone)
+    end
+    -- The sidebar has room for a short text under the preview.
     local characters = select(2, description:gsub("[^\128-\191]", ""))
-    assertTrue(not description:find("{body}", 1, true) and characters <= 450,
-        code .. " FARM_LIST_DESCRIPTION fits the sidebar (" .. characters .. " characters)")
-    local tooltip = strings:match('L%.FARM_LIST_TOOLTIP = "(.-)"\n')
-    local _, placeholders = tooltip:gsub("%%s", "")
-    assertEqual(placeholders, 1, code .. " FARM_LIST_TOOLTIP takes the list's name once")
+    assertTrue(characters <= 450, code .. " FARM_LIST_DESCRIPTION fits the sidebar (" .. characters .. " characters)")
+    for _, key in ipairs({ "FARM_LIST_TOOLTIP", "FARM_LIST_ADD" }) do
+        local text = strings:match("L%." .. key .. ' = "(.-)"\n')
+        local _, placeholders = text:gsub("%%s", "")
+        assertEqual(placeholders, 1, code .. " " .. key .. " takes a name once")
+    end
 end
 
 print("farm-list fixtures ok")

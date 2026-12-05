@@ -517,6 +517,7 @@ end
 -- Names for Bindings.xml. The game's Keybindings list looks them up as globals.
 BINDING_HEADER_CARPENTER = L.ADDON_NAME or "Carpenter"
 BINDING_NAME_CARPENTER_EXPLORER_MODE = L.OPTION_EXPLORER_MODE or "Explorer Mode"
+_G["BINDING_NAME_CLICK CarpenterFarmTarget:LeftButton"] = L.FARM_LIST_BINDING or "Target Farm Mob"
 
 SLASH_CARPENTER1 = "/carpenter"
 SLASH_CARPENTER2 = "/cp"

@@ -2,4 +2,5 @@
 	<Binding name="CARPENTER_EXPLORER_MODE" category="BINDING_HEADER_CARPENTER">
 		Carpenter_ToggleExplorerMode()
 	</Binding>
+	<Binding name="CLICK CarpenterFarmTarget:LeftButton" category="BINDING_HEADER_CARPENTER"/>
 </Bindings>

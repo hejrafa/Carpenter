@@ -1,14 +1,12 @@
 --[[ Carpenter - Farm List ]]
--- A fun extra on the hidden settings page. The account-wide "Farm" macro holds
--- what you're farming, one /tar line per mob, and a list shows their names in
--- the quest tracker, below its last section. Click a name to target the
--- nearest one and put a skull on it; press the macro to do that for the first
--- name with a living mob near. Corpses never get the skull.
--- Their tooltips say what you farm them for where the game lets addons read
--- mob names: on Retail and Forever, not in fights or dungeons. Edit the macro
--- to farm something else, and a "#" line names the list. The list shows while
--- the macro exists. Clients without the sectioned tracker get a list of its
--- own that you drag by its title.
+-- A fun extra on the hidden settings page. A list of what you're farming,
+-- one mob per line, shows in the quest tracker below its last section and is
+-- kept account-wide. Click a name, or use the Target Farm Mob key binding, to
+-- target the nearest living one and put a skull on it. Their tooltips say
+-- what you farm them for where the game lets addons read mob names: on
+-- Retail and Forever, not in fights or dungeons. A "#" line names the list,
+-- and the "+" on its header adds your target. Clients without the sectioned
+-- tracker get a list of its own that you drag by its title.
 local _, ns = ...
 ns.Private = ns.Private or {}
 local L = (Carpenter and Carpenter.L) or (ns and ns.L) or {}
@@ -16,14 +14,12 @@ local L = (Carpenter and Carpenter.L) or (ns and ns.L) or {}
 local FarmList = ns.Private.FarmList or {}
 ns.Private.FarmList = FarmList
 
+-- Before the list lived in Carpenter, it was this account-wide macro.
 local MACRO_NAME = "Farm"
-local MACRO_ICON = 132212 -- Ability_Hunter_SniperShot (Hunter's Mark)
-local MAX_MACRO_BYTES = 255
 
--- The first list a new macro gets: the mobs in Uldaman that drop the Ginn-su
--- Sword, in the client's language. Italian has no names of its own on these
--- clients and uses English. The Russian tribe names are too long for one
--- macro, so they keep their first word: /tar matches the start of a name.
+-- The first list: the mobs in Uldaman that drop the Ginn-su Sword, in the
+-- client's language. Italian has no names of its own on these clients and
+-- uses English.
 local SEED_ITEM_ID = 9424
 local SEED_MOBS = {
     enUS = { "Stonevault Brawler", "Stonevault Mauler", "Shadowforge Geologist", "Earthen Sculptor", "Stonevault Geomancer", "Stone Steward", "Shrike Bat" },
@@ -32,34 +28,36 @@ local SEED_MOBS = {
     frFR = { "Bagarreur Cavepierre", "Marteleur Cavepierre", "Géologue Ombreforge", "Sculpteur terrestre", "Géomancien Cavepierre", "Régisseur des pierres", "Chauve-souris hurlante" },
     koKR = { "바위동굴일족 투사", "바위동굴일족 싸움꾼", "어둠괴철로단 지질학자", "토석인 조각사", "바위동굴일족 흙점쟁이", "바위 청지기", "무덤박쥐" },
     ptBR = { "Brigão da Abóbada de Pedra", "Esmagador da Abóbada de Pedra", "Geólogo de Umbraforja", "Escultor Terrano", "Geomante da Abóbada de Pedra", "Mordomo de Pedra", "Morcego Corvoide" },
-    ruRU = { "Буян", "Изверг", "Тенегорнский геолог", "Глиняный скульптор", "Геомант", "Каменный распорядитель", "Крылан-охотник" },
+    ruRU = { "Буян из племени Каменного Свода", "Изверг из племени Каменного Свода", "Тенегорнский геолог", "Глиняный скульптор", "Геомант из племени Каменного Свода", "Каменный распорядитель", "Крылан-охотник" },
     zhCN = { "石窟争斗者", "石窟虐待者", "暗炉地质学家", "土灵雕刻者", "石窟地占师", "石头管理者", "利齿蝙蝠" },
     zhTW = { "石窟爭鬥者", "石窟虐待者", "暗爐地質學家", "土靈雕刻者", "石窟地占師", "石頭管理者", "利齒蝙蝠" },
 }
 SEED_MOBS.esMX = SEED_MOBS.esES
 FarmList.SeedMobs = SEED_MOBS
 
--- Slash commands that target a unit by name.
+-- Slash commands that target a unit by name. A plain line is a /target one.
 local TARGET_COMMANDS = { tar = true, target = true, targetexact = true }
+local TARGET_SLASH = SLASH_TARGET1 or "/target"
 
--- A click, and the Farm macro, mark what they targeted with a skull through a
--- macro line: addons can't set raid markers on Retail and Forever. Only a
+-- A click, and the key binding, mark what they targeted with a skull through
+-- a macro line: addons can't set raid markers on Retail and Forever. Only a
 -- living enemy, and "!" keeps a skull that's already there instead of taking
 -- it off. Setting it on another mob moves it there.
 local SKULL = 8
 local MARK_COMMAND = (SLASH_TARGET_MARKER1 or "/tm") .. " [@target,harm,nodead] !" .. SKULL
 -- /tar takes the nearest mob with the name, a corpse too, and keeps a target
--- that already has the name. So the target is let go first.
+-- that already has the name. So the target is let go first, and a corpse is
+-- let go at the end.
 local CLEAR_COMMAND = SLASH_CLEARTARGET1 or "/cleartarget"
 local CLEAR_DEAD_COMMAND = CLEAR_COMMAND .. " [dead]"
 -- Macro conditions test the target you have, not the one /tar finds. After
 -- the first name, a /tar only runs while that target is dead or no enemy, so
--- the first name whose nearest mob lives wins. Plain /tar lines end on the
--- last name found, a corpse too. The game won't let a macro run another
--- macro, through /click either, so these lines are the Farm macro's own.
+-- the first name whose nearest mob lives wins.
 local UNLESS_FOUND = "[dead][noharm]"
--- An earlier Farm macro clicked this button.
-local CLICK_COMMAND = (SLASH_CLICK1 or "/click") .. " CarpenterFarmTarget"
+-- The key binding presses this button. A macro can't: the game won't let a
+-- macro run another macro, through /click either.
+local TARGET_BUTTON_NAME = "CarpenterFarmTarget"
+FarmList.BindingName = "CLICK " .. TARGET_BUTTON_NAME .. ":LeftButton"
 local SKULL_ICON = "|TInterface\\TargetingFrame\\UI-RaidTargetingIcon_" .. SKULL .. ":0|t"
 
 -- Tracker look, from Blizzard_ObjectiveTracker: module header, block indent,
@@ -79,15 +77,26 @@ local function Trim(text)
     return (text:gsub("^%s+", ""):gsub("%s+$", ""))
 end
 
--- The list in a macro body: its title from the first "#" line that isn't
--- #show or #showtooltip, and one entry per line that targets by name. Each
--- entry keeps its line, so a click runs exactly what the macro would.
-function FarmList.Parse(body)
+-- Drop macro conditions like [nodead] in front of a name.
+local function StripConditions(text)
+    repeat
+        local stripped = text:gsub("^%[.-%]%s*", "", 1)
+        local changed = stripped ~= text
+        text = stripped
+    until not changed
+    return Trim(text)
+end
+
+-- The list in its text: its title from the first "#" line that isn't #show or
+-- #showtooltip, and one entry per name. A line is a name, or a line that
+-- targets by name, as an old Farm macro had them; other slash commands are
+-- skipped.
+function FarmList.Parse(text)
     local title
     local entries = {}
-    if type(body) ~= "string" then return nil, entries end
+    if type(text) ~= "string" then return nil, entries end
 
-    for line in body:gmatch("[^\r\n]+") do
+    for line in text:gmatch("[^\r\n]+") do
         line = Trim(line)
         local comment = line:match("^#%s*(.-)$")
         if comment then
@@ -95,26 +104,34 @@ function FarmList.Parse(body)
             if not title and comment ~= "" and keyword ~= "show" and keyword ~= "showtooltip" then
                 title = comment
             end
-        else
+        elseif line:sub(1, 1) == "/" then
             local command, rest = line:match("^/(%a+)%s+(.+)$")
             if command and TARGET_COMMANDS[command:lower()] then
-                -- Drop macro conditions like [nodead] in front of the name.
-                local name = rest
-                repeat
-                    local stripped = name:gsub("^%[.-%]%s*", "", 1)
-                    local changed = stripped ~= name
-                    name = stripped
-                until not changed
-                name = Trim(name)
+                local name = StripConditions(rest)
                 if name ~= "" then
-                    entries[#entries + 1] = {
-                        name = name, command = line, slash = "/" .. command, exact = command:lower() == "targetexact",
-                    }
+                    local exact = command:lower() == "targetexact"
+                    entries[#entries + 1] = { name = name, slash = exact and "/" .. command or TARGET_SLASH, exact = exact }
                 end
+            end
+        else
+            local name = StripConditions(line)
+            if name ~= "" then
+                entries[#entries + 1] = { name = name, slash = TARGET_SLASH, exact = false }
             end
         end
     end
     return title, entries
+end
+
+-- The list's text from a title and entries: a name per line, the whole-name
+-- ones as /targetexact lines.
+function FarmList.Format(title, found)
+    local lines = {}
+    if title then lines[1] = "#" .. title end
+    for _, entry in ipairs(found) do
+        lines[#lines + 1] = entry.exact and (entry.slash .. " " .. entry.name) or entry.name
+    end
+    return table.concat(lines, "\n")
 end
 
 local function GetItemName(itemID)
@@ -126,122 +143,158 @@ local function GetItemName(itemID)
     return GetInfo and GetInfo(itemID) or nil
 end
 
--- Ask for the seed item early so its name is there when the macro is built.
+-- Ask for the seed item early so its name is there when the list is made.
 if C_Item and C_Item.RequestLoadItemDataByID then
     pcall(C_Item.RequestLoadItemDataByID, SEED_ITEM_ID)
 end
 
--- The body a new Farm macro starts with: it lets go of the target, has a /tar
--- line per mob, as many as fit in a macro, and ends with the skull. Then the
--- seed item's name as its title, when the game knows it and there's room.
--- Older Carpenters made other bodies, and "format" builds those, to tell an
--- untouched old macro from your edits: "first" had only the mobs and the
--- title, "skull" let go of a dead target and ended with the skull, and
--- "click" ended with a click the game doesn't run from a macro.
-function FarmList.BuildSeedBody(locale, itemName, format)
+-- The list you start with: the seed item's name as its title when the game
+-- knows it, and its mobs.
+function FarmList.BuildSeedText(locale, itemName)
     locale = locale or (GetLocale and GetLocale()) or "enUS"
-    local mobs = SEED_MOBS[locale] or SEED_MOBS.enUS
     if itemName == nil then itemName = GetItemName(SEED_ITEM_ID) end
+    local title = type(itemName) == "string" and itemName ~= "" and itemName or nil
+    local found = {}
+    for _, mob in ipairs(SEED_MOBS[locale] or SEED_MOBS.enUS) do
+        found[#found + 1] = { name = mob }
+    end
+    return FarmList.Format(title, found)
+end
 
-    local lines = {}
-    local size = 0
-    local function Fits(line, room)
-        return size + #line + (size > 0 and 1 or 0) <= MAX_MACRO_BYTES - (room or 0)
+-- What the key binding runs: the target let go, every name in order, each
+-- after the first only while no living enemy is targeted, a corpse let go,
+-- then the skull.
+function FarmList.BuildTargetText(found)
+    local lines = { CLEAR_COMMAND }
+    for index, entry in ipairs(found) do
+        local check = index > 1 and UNLESS_FOUND .. " " or ""
+        lines[#lines + 1] = entry.slash .. " " .. check .. entry.name
     end
-    local function Add(line, first)
-        size = size + #line + (size > 0 and 1 or 0)
-        if first then table.insert(lines, 1, line) else lines[#lines + 1] = line end
-    end
-
-    local last, check = MARK_COMMAND, UNLESS_FOUND .. " "
-    if format then check = "" end
-    if format == "first" then
-        last = nil
-    elseif format == "click" then
-        last = CLICK_COMMAND
-    end
-    if not format then Add(CLEAR_COMMAND) end
-    local room = last and #last + 1 or 0
-    for index, mob in ipairs(mobs) do
-        local line = "/tar " .. (index > 1 and check or "") .. mob
-        if not Fits(line, room) then break end
-        Add(line)
-    end
-    if last then Add(last) end
-
-    if type(itemName) == "string" and itemName ~= "" then
-        local title = "#" .. itemName
-        if Fits(title) then Add(title, true) end
-    end
-    if format == "skull" and Fits(CLEAR_DEAD_COMMAND) then
-        -- Below the title, which names the list from the first line.
-        table.insert(lines, lines[1] and lines[1]:sub(1, 1) == "#" and 2 or 1, CLEAR_DEAD_COMMAND)
-    end
+    lines[#lines + 1] = CLEAR_DEAD_COMMAND
+    lines[#lines + 1] = MARK_COMMAND
     return table.concat(lines, "\n")
 end
 
-local OLD_SEED_FORMATS = { "first", "skull", "click" }
-
-local function IsOldSeed(body, title)
-    for locale in pairs(SEED_MOBS) do
-        for _, format in ipairs(OLD_SEED_FORMATS) do
-            if body == FarmList.BuildSeedBody(locale, title, format) then return locale end
-        end
-    end
-end
-
--- A Farm macro that's still exactly as an older Carpenter made it, in any
--- language, gets the lines a new one starts with. One you've edited stays
--- as you wrote it. Out of combat only, like any macro edit.
-local function UpgradeSeedBody(body)
-    if type(body) ~= "string" or type(EditMacro) ~= "function" or type(GetMacroIndexByName) ~= "function" then
-        return body
-    end
-    local title = FarmList.Parse(body) or ""
-    local locale = IsOldSeed(body, title)
-    if not locale then return body end
-
-    local index = GetMacroIndexByName(MACRO_NAME)
-    if not index or index == 0 then return body end
-    local icon = MACRO_ICON
-    if type(GetMacroInfo) == "function" then
-        local _, currentIcon = GetMacroInfo(index)
-        icon = currentIcon or icon
-    end
-    local upgraded = FarmList.BuildSeedBody(locale, title)
-    if pcall(EditMacro, index, MACRO_NAME, icon, upgraded) then return upgraded end
-    return body
-end
-
--- The hidden page's row. A seed macro is created once and then left as you
--- edit it: checking the row never rewrites an existing Farm macro.
-FarmList.Macros = {
-    {
-        name = MACRO_NAME,
-        label = L.FARM_LIST_NAME or "Farm List",
-        icon = MACRO_ICON,
-        seed = function() return FarmList.BuildSeedBody() end,
-    },
-}
-FarmList.MacroName = MACRO_NAME
-
 -- What a click on a name runs: the nearest mob with that name, never a
--- corpse, and the skull. Without the macro's conditions, which would test
--- the target you had.
+-- corpse, and the skull.
 local function BuildClickText(entry)
     return table.concat({ CLEAR_COMMAND, entry.slash .. " " .. entry.name, CLEAR_DEAD_COMMAND, MARK_COMMAND }, "\n")
 end
 
+-- =========================
+-- The saved list
+-- =========================
+-- CarpenterDB.farmList: whether the list shows, and its text. Unchecking the
+-- list keeps the text for next time.
+local changeCallback
+
+local function GetSaved()
+    local saved = CarpenterDB and CarpenterDB.farmList
+    if type(saved) == "table" then return saved end
+end
+
+local function GetOrCreateSaved()
+    if not CarpenterDB then return nil end
+    local saved = GetSaved()
+    if not saved then
+        saved = {}
+        CarpenterDB.farmList = saved
+    end
+    return saved
+end
+
+function FarmList.IsEnabled()
+    local saved = GetSaved()
+    return saved ~= nil and saved.enabled == true
+end
+
+function FarmList.GetText()
+    local saved = GetSaved()
+    return saved and type(saved.text) == "string" and saved.text or ""
+end
+
+-- The settings page's text box follows changes made elsewhere, like the "+".
+function FarmList.SetChangeCallback(callback)
+    changeCallback = callback
+end
+
+local function Changed()
+    if FarmList.Refresh then FarmList.Refresh() end
+    if changeCallback then changeCallback() end
+end
+
+-- The first time, the list starts with the seed.
+function FarmList.SetEnabled(enabled)
+    local saved = GetOrCreateSaved()
+    if not saved then return end
+    saved.enabled = enabled == true
+    if saved.enabled and type(saved.text) ~= "string" then
+        saved.text = FarmList.BuildSeedText()
+    end
+    Changed()
+end
+
+function FarmList.SetText(text, quiet)
+    local saved = GetOrCreateSaved()
+    if not saved or type(text) ~= "string" then return end
+    saved.text = text
+    if quiet then
+        -- The text box is typing it: no need to hand the text back.
+        if FarmList.Refresh then FarmList.Refresh() end
+        return
+    end
+    Changed()
+end
+
+-- =========================
+-- The old Farm macro
+-- =========================
 local function ReadMacroBody()
     if type(GetMacroIndexByName) ~= "function" then return nil end
     local index = GetMacroIndexByName(MACRO_NAME)
     if not index or index == 0 then return nil end
-    if type(GetMacroBody) == "function" then return GetMacroBody(index) end
+    if type(GetMacroBody) == "function" then return GetMacroBody(index), index end
     if type(GetMacroInfo) == "function" then
         local _, _, body = GetMacroInfo(index)
-        return body
+        return body, index
     end
     return nil
+end
+
+-- Whether Carpenter made a macro: it ends with the skull or the click older
+-- versions added. And whether it holds only lines Carpenter put there: a
+-- title, names, and those.
+local CLICK_COMMAND = (SLASH_CLICK1 or "/click") .. " " .. TARGET_BUTTON_NAME
+
+local function ReadFarmMacro(body)
+    local made, only = false, true
+    for line in body:gmatch("[^\r\n]+") do
+        line = Trim(line)
+        local command = line:match("^/(%a+)")
+        if line == MARK_COMMAND or line == CLICK_COMMAND then
+            made = true
+        elseif not (line:sub(1, 1) == "#" or (command and TARGET_COMMANDS[command:lower()])
+            or line == CLEAR_COMMAND or line == CLEAR_DEAD_COMMAND) then
+            only = false
+        end
+    end
+    return made, only
+end
+
+-- A Farm macro Carpenter made before the list lived in Carpenter becomes the
+-- list, once. The macro goes, unless you wrote other lines into it. Out of
+-- combat only, like any macro edit.
+local function ImportMacro()
+    if not CarpenterDB or GetSaved() then return end
+    local body, index = ReadMacroBody()
+    if type(body) ~= "string" then return end
+    local made, only = ReadFarmMacro(body)
+    local title, found = FarmList.Parse(body)
+    if not made or #found == 0 then return end
+    CarpenterDB.farmList = { enabled = true, text = FarmList.Format(title, found) }
+    if only and type(DeleteMacro) == "function" then
+        pcall(DeleteMacro, index)
+    end
 end
 
 local function InCombat()
@@ -279,6 +332,7 @@ end
 local list
 local rows = {}
 local clickers = {}
+local targetButton
 local entries = {}
 local listTitle
 local collapsed = false
@@ -299,6 +353,19 @@ local ReadableString = Secret.ReadableString
 -- Whether a frame shows: true or false, or nil when the game won't say.
 local function Shows(frame, method)
     return ReadableBool(frame[method], frame)
+end
+
+-- Whether a name is on a list the way /tar finds it: the whole name, or for
+-- /tar and /target its start.
+local function IsOnList(unitName, found)
+    local lowered = unitName:lower()
+    for _, entry in ipairs(found or entries) do
+        local name = entry.name:lower()
+        if lowered == name or (not entry.exact and lowered:sub(1, #name) == name) then
+            return true
+        end
+    end
+    return false
 end
 
 local function HasTemplate(template)
@@ -611,12 +678,74 @@ local function CreateRow(index)
     return row
 end
 
+-- The name of your target, when it's a mob that isn't on the list yet and the
+-- game lets addons read its name: on Retail and Forever, not in fights or
+-- dungeons.
+local function GetTargetToAdd()
+    if not (UnitExists and UnitExists("target")) or ReadableBool(UnitIsPlayer, "target") ~= false then
+        return nil
+    end
+    local name = ReadableString((UnitName("target")))
+    if not name or name == "" or IsOnList(name, select(2, FarmList.Parse(FarmList.GetText()))) then
+        return nil
+    end
+    return name
+end
+
+local function UpdateAddButton()
+    local button = list and list.Header.AddButton
+    if not button then return end
+    button.unitName = FarmList.IsEnabled() and GetTargetToAdd() or nil
+    if button.unitName then button:Show() else button:Hide() end
+end
+
+function FarmList.AddName(name)
+    if type(name) ~= "string" or name == "" then return end
+    local text = FarmList.GetText()
+    if IsOnList(name, select(2, FarmList.Parse(text))) then return end
+    if text ~= "" and text:sub(-1) ~= "\n" then text = text .. "\n" end
+    FarmList.SetText(text .. name)
+    UpdateAddButton()
+end
+
+-- The "+" on the header adds your target. It only shows when there's one to
+-- add.
+local ADD_TEXTURE = "Interface\\Buttons\\UI-PlusButton-"
+
+local function CreateAddButton(header)
+    local button = CreateFrame("Button", nil, header)
+    button:SetSize(16, 16)
+    if header.MinimizeButton then
+        button:SetPoint("RIGHT", header.MinimizeButton, "LEFT", -4, 0)
+    else
+        button:SetPoint("RIGHT", header, "RIGHT", -2, 0)
+    end
+    button:SetNormalTexture(ADD_TEXTURE .. "Up")
+    button:SetPushedTexture(ADD_TEXTURE .. "Down")
+    button:SetHighlightTexture(ADD_TEXTURE .. "Hilight", "ADD")
+    button:SetScript("OnClick", function(self)
+        if self.unitName then FarmList.AddName(self.unitName) end
+    end)
+    button:SetScript("OnEnter", function(self)
+        if not self.unitName or not GameTooltip then return end
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetText(string.format(L.FARM_LIST_ADD or "Add %s", self.unitName))
+        GameTooltip:Show()
+    end)
+    button:SetScript("OnLeave", function()
+        if GameTooltip then GameTooltip:Hide() end
+    end)
+    button:Hide()
+    header.AddButton = button
+end
+
 -- The tracker's own section header where the client has one; its minimize
 -- button calls the list's ToggleCollapsed.
 local function CreateHeader()
     if inTracker and HasTemplate("ObjectiveTrackerModuleHeaderTemplate") then
         local header = CreateFrame("Frame", nil, list, "ObjectiveTrackerModuleHeaderTemplate")
         header:SetPoint("TOPLEFT")
+        CreateAddButton(header)
         return header
     end
 
@@ -644,6 +773,7 @@ local function CreateHeader()
         button:SetScript("OnClick", function() list:ToggleCollapsed() end)
         header.MinimizeButton = button
     end
+    CreateAddButton(header)
     return header
 end
 
@@ -690,8 +820,21 @@ local function CreateList()
     if not inTracker then MakeMovable() end
 end
 
--- Read the macro and show its list, or hide the list when there's nothing to
--- farm. Waits for the end of combat, where the buttons can't change.
+-- The button the key binding presses. It's never shown: a key binding
+-- presses it wherever it is, also in combat. It acts on the key's down or up
+-- press as your action buttons do.
+local function SetTargetText(found)
+    if not targetButton then
+        if #found == 0 then return end
+        targetButton = CreateFrame("Button", TARGET_BUTTON_NAME, nil, "SecureActionButtonTemplate")
+        targetButton:RegisterForClicks("AnyUp", "AnyDown")
+        targetButton:SetAttribute("type", "macro")
+    end
+    targetButton:SetAttribute("macrotext", #found > 0 and FarmList.BuildTargetText(found) or nil)
+end
+
+-- Show the list, or hide it when it's off or there's nothing to farm. Waits
+-- for the end of combat, where the buttons can't change.
 function FarmList.Refresh()
     if InCombat() then
         if Carpenter and Carpenter.AfterCombat then
@@ -700,10 +843,11 @@ function FarmList.Refresh()
         return
     end
 
-    local body = UpgradeSeedBody(ReadMacroBody())
-    local title, found = FarmList.Parse(body)
+    ImportMacro()
+    local title, found = FarmList.Parse(FarmList.IsEnabled() and FarmList.GetText() or nil)
     entries = found
     listTitle = title
+    SetTargetText(found)
     if #found == 0 then
         if list then
             list:Hide()
@@ -731,6 +875,7 @@ function FarmList.Refresh()
     if wasShown == false and Shows(list, "IsShown") and list.Header.PlayAddAnimation then
         list.Header:PlayAddAnimation()
     end
+    UpdateAddButton()
     if watcher then watcher:Show() end
 end
 
@@ -741,19 +886,6 @@ end
 -- =========================
 -- Tooltips
 -- =========================
--- Whether a name is on the list the way /tar finds it: the whole name, or for
--- /tar and /target its start.
-local function IsOnList(unitName)
-    local lowered = unitName:lower()
-    for _, entry in ipairs(entries) do
-        local name = entry.name:lower()
-        if lowered == name or (not entry.exact and lowered:sub(1, #name) == name) then
-            return true
-        end
-    end
-    return false
-end
-
 local function IsPlayerUnit(unit)
     if not unit then return false end
     return ReadableBool(UnitIsPlayer, unit) == true
@@ -803,7 +935,9 @@ end
 local events = CreateFrame and CreateFrame("Frame")
 if events then
     events:RegisterEvent("PLAYER_ENTERING_WORLD")
+    -- Macros load after the world: an old Farm macro is read once they do.
     events:RegisterEvent("UPDATE_MACROS")
+    events:RegisterEvent("PLAYER_TARGET_CHANGED")
     -- The last moment to move the buttons before a fight, and the first after.
     events:RegisterEvent("PLAYER_REGEN_DISABLED")
     events:RegisterEvent("PLAYER_REGEN_ENABLED")
@@ -811,8 +945,14 @@ if events then
         if event == "PLAYER_REGEN_DISABLED" or event == "PLAYER_REGEN_ENABLED" then
             lastRect = nil
             Watch()
+            UpdateAddButton()
             return
         end
+        if event == "PLAYER_TARGET_CHANGED" then
+            UpdateAddButton()
+            return
+        end
+        if event == "UPDATE_MACROS" and GetSaved() then return end
         FarmList.Refresh()
     end)
 end

@@ -683,13 +683,6 @@ local MACRO_SECTIONS = {
         image = GetSettingsImage(nil, "pvproll.png"),
         description = L.PVP_ROLL_DESCRIPTION or "Crack your knuckles and roll for your {hl}enemy{/hl}:\n\n{body}\n\nParty members with Carpenter see the roll at the top of the screen and roll too. Highest roll takes the fight.\n\nCheck it to add the {hl}{name}{/hl} macro to General Macros.",
     },
-    {
-        title = L.SECTION_FARMING or "Farming",
-        macros = FarmList.Macros or {},
-        checkPrefix = "CP_FarmMacro_",
-        image = GetSettingsImage(nil, "farmlist.png"),
-        description = L.FARM_LIST_DESCRIPTION or "Keep what you're {hl}farming{/hl} next to your quests. Click a name, or press the account-wide {hl}{name}{/hl} macro, to target the nearest one and put a skull on it. Outside fights and dungeons, its tooltip names the list.\n\nEdit the macro to farm anything: one {hl}/tar{/hl} line per mob, and a {hl}#{/hl} line names the list. Unchecking removes the macro and the list.",
-    },
 }
 
 local function ShowRPMacroSidebar(macro, description, image)
@@ -721,6 +714,98 @@ local function SetRPMacroInstalled(macro, installed, description, image)
     end
     ShowRPMacroSidebar(macro, description, image)
     SetHiddenPageStatus(RP_MACRO_MESSAGES[result] or L.RP_MACRO_FAILED or "Carpenter couldn't build the macro.", ok)
+end
+
+-- The Farm List's sidebar. {key} is the key bound to Target Farm Mob, else
+-- the binding's name.
+local FARM_LIST_IMAGE = GetSettingsImage(nil, "farmlist.png")
+
+local function ShowFarmListSidebar()
+    local key = GetBindingKey and FarmList.BindingName and GetBindingKey(FarmList.BindingName)
+    local keyText = key and (GetBindingText and GetBindingText(key) or key) or (L.FARM_LIST_BINDING or "Target Farm Mob")
+    local description = L.FARM_LIST_DESCRIPTION or "Keep what you're {hl}farming{/hl} next to your quests. Click a name, or press {hl}{key}{/hl}, to target the nearest living one and put a skull on it. Outside fights and dungeons, its tooltip names the list.\n\nWrite one mob per line below, and a {hl}#{/hl} line names the list. The {hl}+{/hl} on the list adds your target. Set the key under Key Bindings, Carpenter."
+    description = description:gsub("{key}", function() return keyText end)
+    ShowHiddenItemSidebar(FarmList, description, FARM_LIST_IMAGE)
+end
+
+-- The Farm List's text: one mob per line, in a box drawn with the game's own
+-- input border. Typing changes the list as you go; the "+" on the list
+-- changes the text here.
+local FARM_EDITOR_HEIGHT = 150
+local INPUT_BORDER = "Interface\\Common\\Common-Input-Border-"
+
+local function AddInputBorder(box)
+    local function Piece(suffix)
+        local texture = box:CreateTexture(nil, "BACKGROUND")
+        texture:SetTexture(INPUT_BORDER .. suffix)
+        return texture
+    end
+    local topLeft, topRight = Piece("TL"), Piece("TR")
+    local bottomLeft, bottomRight = Piece("BL"), Piece("BR")
+    for _, corner in ipairs({ topLeft, topRight, bottomLeft, bottomRight }) do corner:SetSize(8, 8) end
+    topLeft:SetPoint("TOPLEFT", -5, 5)
+    topRight:SetPoint("TOPRIGHT", 5, 5)
+    bottomLeft:SetPoint("BOTTOMLEFT", -5, -5)
+    bottomRight:SetPoint("BOTTOMRIGHT", 5, -5)
+    local function Edge(suffix, from, fromPoint, to, toPoint)
+        local texture = Piece(suffix)
+        texture:SetPoint("TOPLEFT", from, fromPoint)
+        texture:SetPoint("BOTTOMRIGHT", to, toPoint)
+        return texture
+    end
+    Edge("T", topLeft, "TOPRIGHT", topRight, "BOTTOMLEFT")
+    Edge("B", bottomLeft, "TOPRIGHT", bottomRight, "BOTTOMLEFT")
+    local left = Edge("L", topLeft, "BOTTOMLEFT", bottomLeft, "TOPRIGHT")
+    local right = Edge("R", topRight, "BOTTOMLEFT", bottomRight, "TOPRIGHT")
+    Edge("M", left, "TOPRIGHT", right, "BOTTOMLEFT")
+end
+
+local function CreateFarmListEditor()
+    local box = CreateFrame("Frame", nil, content)
+    box:SetPoint("TOPLEFT", content, "TOPLEFT", 50, yPos - 8)
+    box:SetPoint("RIGHT", content, "RIGHT", -36, 0)
+    box:SetHeight(FARM_EDITOR_HEIGHT)
+    AddInputBorder(box)
+
+    -- The scroll bar sits right of the box.
+    local scroll = CreateFrame("ScrollFrame", "CP_FarmListText", box, "UIPanelScrollFrameTemplate")
+    scroll:SetPoint("TOPLEFT", 2, -2)
+    scroll:SetPoint("BOTTOMRIGHT", -2, 2)
+
+    local edit = CreateFrame("EditBox", nil, scroll)
+    edit:SetMultiLine(true)
+    edit:SetAutoFocus(false)
+    edit:SetFontObject(GameFontHighlightSmall)
+    edit:SetSize(1, 1)
+    scroll:SetScrollChild(edit)
+    -- Keep the cursor in view as you type past the bottom.
+    edit.cursorOffset, edit.cursorHeight = 0, 0
+    if ScrollingEdit_OnCursorChanged and ScrollingEdit_OnUpdate then
+        edit:SetScript("OnCursorChanged", ScrollingEdit_OnCursorChanged)
+        edit:SetScript("OnUpdate", function(self, elapsed) ScrollingEdit_OnUpdate(self, elapsed, scroll) end)
+    end
+    edit:SetScript("OnEscapePressed", edit.ClearFocus)
+    edit:SetScript("OnTextChanged", function(self, userInput)
+        if ScrollingEdit_OnTextChanged then ScrollingEdit_OnTextChanged(self, scroll) end
+        if userInput then FarmList.SetText(self:GetText(), true) end
+    end)
+    edit:SetScript("OnEnter", ShowFarmListSidebar)
+
+    -- A click anywhere in the box types in it.
+    box:EnableMouse(true)
+    box:SetScript("OnMouseDown", function() edit:SetFocus() end)
+    box:SetScript("OnEnter", ShowFarmListSidebar)
+    box:SetScript("OnSizeChanged", function(_, width)
+        if width and width > 8 then edit:SetWidth(width - 8) end
+    end)
+    box:SetScript("OnShow", function()
+        if not edit:HasFocus() then edit:SetText(FarmList.GetText()) end
+    end)
+    FarmList.SetChangeCallback(function()
+        if box:IsShown() and not edit:HasFocus() then edit:SetText(FarmList.GetText()) end
+    end)
+    yPos = yPos - (FARM_EDITOR_HEIGHT + 24)
+    return box
 end
 
 local function CreateHiddenPage()
@@ -758,6 +843,22 @@ local function CreateHiddenPage()
                 })
             end
         end
+    end
+
+    if FarmList.SetEnabled then
+        if #widgets > 0 then
+            yPos = yPos - 24
+        end
+        widgets[#widgets + 1] = CreateHeader(L.SECTION_FARMING or "Farming")
+        AddToggle(L.FARM_LIST_NAME or "Farm List", ShowFarmListSidebar, {
+            name = "CP_FarmListCheck",
+            isChecked = function() return FarmList.IsEnabled() end,
+            onClick = function(checked)
+                FarmList.SetEnabled(checked)
+                ShowFarmListSidebar()
+            end,
+        })
+        widgets[#widgets + 1] = CreateFarmListEditor()
     end
 
     return widgets, yPos
