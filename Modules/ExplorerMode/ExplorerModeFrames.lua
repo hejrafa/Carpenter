@@ -100,14 +100,14 @@ local function IsInCombat()
     return UnitAffectingCombat and UnitAffectingCombat("player") == true or false
 end
 
--- Stay Faded in Combat: a fight keeps the HUD faded, so neither combat nor
--- the health lost in it brings the HUD back until the fight is over. Hovering
--- still shows a frame.
+-- Stay Faded in Combat: a fight keeps the HUD faded, and missing health no
+-- longer brings it back, during the fight or after it. Hovering still shows a
+-- frame.
 local function StaysFadedInCombat()
     return CarpenterDB and CarpenterDB.explorerModeCombatFadeEnabled == true or false
 end
 
--- In a fight that keeps the HUD faded, where health doesn't count.
+-- In a fight that keeps the HUD faded.
 local function IsFadedFight()
     return IsInCombat() and StaysFadedInCombat()
 end
@@ -204,7 +204,7 @@ end
 
 -- Whether missing health holds the HUD up right now.
 local function IsHurtRevealed()
-    return not IsFadedFight() and IsPlayerKnownHurt()
+    return not StaysFadedInCombat() and IsPlayerKnownHurt()
 end
 
 local function IsShownFrame(frameObject)
@@ -460,6 +460,7 @@ Internal.IsPlayerHealthSecret = IsPlayerHealthSecret
 Internal.IsPlayerKnownHurt = IsPlayerKnownHurt
 Internal.IsShownFrame = IsShownFrame
 Internal.ReadFrameAlpha = ReadFrameAlpha
+Internal.StaysFadedInCombat = StaysFadedInCombat
 Internal.RefreshManagedFrames = RefreshManagedFrames
 Internal.RememberAlpha = RememberAlpha
 Internal.SafeSetAlpha = SafeSetAlpha

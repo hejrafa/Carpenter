@@ -27,6 +27,7 @@ local IsHurtRevealed = Internal.IsHurtRevealed
 local IsInCombat = Internal.IsInCombat
 local IsPlayerHealthSecret = Internal.IsPlayerHealthSecret
 local SafeSetAlpha = Internal.SafeSetAlpha
+local StaysFadedInCombat = Internal.StaysFadedInCombat
 local HookActionButtonOverlayFunctions = Internal.HookActionButtonOverlayFunctions
 local RestoreActionButtonCooldownDrawStates = Internal.RestoreActionButtonCooldownDrawStates
 local ApplyTargetAlpha = Internal.ApplyTargetAlpha
@@ -181,7 +182,7 @@ end
 local function ScheduleFadeOut()
     CancelScheduledFadeOut()
     local delay = FADE_OUT_DELAY_SECONDS
-    if IsPlayerHealthSecret() then
+    if IsPlayerHealthSecret() and not StaysFadedInCombat() then
         delay = HIDDEN_HEALTH_SETTLE_SECONDS
     end
 
@@ -210,7 +211,7 @@ local function ApplyExplorerMode(forceVisible)
         hoverDriver:Show()
         ScheduleRefresh()
     elseif IsFadedFight() then
-        -- A fight that keeps the HUD faded doesn't wait for health to settle.
+        -- A fight that keeps the HUD faded fades it at once.
         CancelScheduledFadeOut()
         FadeOutForExploration()
     else
@@ -223,7 +224,8 @@ frame:SetScript("OnEvent", function(_, event, unit)
         return
     end
     if event == "UNIT_HEALTH" or event == "UNIT_HEALTH_FREQUENT" or event == "UNIT_MAXHEALTH" then
-        if unit ~= "player" or IsFadedFight() then
+        -- With Stay Faded in Combat, missing health never brings the HUD back.
+        if unit ~= "player" or StaysFadedInCombat() then
             return
         end
         if IsEnabled() and IsPlayerHealthSecret() and not IsInCombat() and not IsGameEditModeActive() then

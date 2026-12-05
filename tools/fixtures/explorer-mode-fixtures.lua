@@ -349,8 +349,8 @@ check(Faded(playerFrame), "the HUD should fade once health is full after the key
 Carpenter_ToggleExplorerMode()
 
 -- 9. Stay Faded in Combat keeps the HUD faded through a fight, also when
--- PLAYER_REGEN_DISABLED fires before the lockdown starts. Health lost in the
--- fight doesn't bring it back; hovering still does.
+-- PLAYER_REGEN_DISABLED fires before the lockdown starts. Missing health
+-- doesn't bring it back; hovering still does.
 CarpenterDB.explorerModeCombatFadeEnabled = true
 Carpenter_ToggleExplorerMode()
 Tick(4)
@@ -378,30 +378,50 @@ mouseOver[actionButton] = nil
 Tick(3)
 check(Faded(actionButton), "the action bar should fade again after hovering it in a fight")
 
--- 9b. Once the fight is over, missing health brings the HUD back as before.
+-- 9b. Missing health doesn't bring the HUD back after the fight either.
 inCombat = false
 fighting = false
 Fire("PLAYER_REGEN_ENABLED")
-Tick(1)
-check(Visible(playerFrame), "missing health should bring the HUD back after the fight")
-playerHealth = 100
+Tick(3)
+check(Faded(playerFrame) and Faded(actionButton), "missing health should not bring the HUD back after the fight")
+check(not ExplorerMode.IsHUDRevealed(), "missing health after the fight should not count as revealed")
+playerHealth = 70
 Fire("UNIT_HEALTH", "player")
-Tick(6)
-check(Faded(playerFrame), "full health should fade the HUD again after the fight")
+Tick(3)
+check(Faded(playerFrame), "health changes after the fight should keep the HUD faded")
 
--- 9c. A fight fades a HUD that missing health had brought back.
-playerHealth = 50
+-- 9c. Hidden health (Retail and Forever) doesn't hold the HUD up either: a
+-- health change keeps it faded, and turning on fades without the wait.
+healthSecret = true
 Fire("UNIT_HEALTH", "player")
 Tick(1)
-check(Visible(playerFrame), "missing health should bring the HUD back before the fight")
+check(Faded(playerFrame), "a hidden health change should keep the HUD faded")
+CarpenterDB.explorerModeEnabled = false
+feature:Disable()
+check(Visible(playerFrame), "turning off should restore the HUD")
+CarpenterDB.explorerModeEnabled = true
+feature:Enable()
+Tick(4)
+check(Faded(playerFrame), "turning on should fade without waiting for hidden health to settle")
+healthSecret = false
+
+-- 9d. Turning the option on while missing health holds the HUD up fades it.
+CarpenterDB.explorerModeCombatFadeEnabled = false
+ExplorerMode.Refresh()
+Tick(1)
+check(Visible(playerFrame), "missing health should bring the HUD back without the option")
+CarpenterDB.explorerModeCombatFadeEnabled = true
+ExplorerMode.Refresh()
+Tick(4)
+check(Faded(playerFrame) and Faded(actionButton), "turning the option on should fade a HUD that missing health held up")
+
+-- 9e. Turning the option off mid-fight brings the HUD back at once, and
+-- turning it on again fades it.
 fighting = true
 Fire("PLAYER_REGEN_DISABLED")
 inCombat = true
-Tick(4)
-check(Faded(playerFrame) and Faded(actionButton), "a fight should fade the HUD that missing health brought back")
-
--- 9d. Turning the option off mid-fight brings the HUD back at once, and
--- turning it on again fades it.
+Tick(1)
+check(Faded(playerFrame), "the HUD should stay faded as the next fight starts")
 CarpenterDB.explorerModeCombatFadeEnabled = false
 ExplorerMode.Refresh()
 check(Visible(playerFrame) and Visible(actionButton), "turning the option off mid-fight should bring the HUD back")
@@ -417,7 +437,7 @@ Fire("PLAYER_REGEN_ENABLED")
 Tick(6)
 check(Faded(playerFrame), "the HUD should stay faded after the fight at full health")
 
--- 9e. Without the option, a fight brings the HUD back before the lockdown starts.
+-- 9f. Without the option, a fight brings the HUD back before the lockdown starts.
 CarpenterDB.explorerModeCombatFadeEnabled = false
 fighting = true
 Fire("PLAYER_REGEN_DISABLED")
