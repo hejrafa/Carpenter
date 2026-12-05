@@ -1066,13 +1066,17 @@ assertContains(config, 'name = "CP_FarmListCheck"', "Farming section checkbox")
 assertContains(config, "isChecked = function() return FarmList.IsEnabled() end", "the checkbox shows whether the list is on")
 assertContains(config, "FarmList.SetEnabled(checked)", "the checkbox turns the list on and off")
 -- The text box sits in the sidebar where an option's picture goes: a plain
--- box with the settings list's own scroll bar, the description below it.
+-- box filled like the settings' search box, without a scroll bar, the
+-- description below it.
 assertContains(config, 'local box = CreateFrame("Frame", "CP_FarmListBox", sidebar)', "the text box lives in the sidebar")
 assertContains(config, "ShowHiddenItemSidebar(FarmList, description, nil)", "the Farm List has no picture")
 assertContains(config, "if farmListBox and ShowSidebarPanel then ShowSidebarPanel(farmListBox) end",
     "its text box takes the picture's place")
-assertContains(config, "ConfigScrollBar.Create({\n            Parent = box,\n            ScrollFrame = scroll,",
-    "with the settings list's own scroll bar")
+local editorSource = config:match("local function CreateFarmListEditor%(%)(.-)\nend\n")
+assertTrue(editorSource ~= nil, "the text box has its own function")
+assertTrue(not editorSource:find("ConfigScrollBar", 1, true), "the text box has no scroll bar")
+assertContains(editorSource, "SetSearchBoxFill(background)", "it's filled like the search box")
+assertContains(config, 'local SEARCH_BOX_ATLAS = "common-search-border-middle"', "with the search box's own art")
 assertTrue(not config:find("TooltipBackdropTemplate", 1, true) and not config:find("Common-Input-Border", 1, true),
     "and none of the game's input box art")
 assertContains(config, "if userInput then FarmList.SetText(self:GetText(), true) end", "typing changes the list")
@@ -1080,7 +1084,9 @@ assertContains(config, "FarmList.SetChangeCallback(", "the text box follows the 
 assertContains(config, 'box:SetScript("OnHide", function() edit:ClearFocus() end)', "a hidden text box stops taking keys")
 assertContains(config, "ShowHiddenPageSidebar = ShowFarmListSidebar",
     "leaving the list keeps the Farm List up, so the mouse can reach its text box")
-assertContains(config, "GetBindingKey(FarmList.BindingName)", "the sidebar names the bound key")
+assertTrue(not config:find("GetBindingKey(FarmList.BindingName)", 1, true) and not config:find("GetBindingText", 1, true),
+    "the sidebar never names the key someone bound")
+assertContains(config, 'local bindingName = L.FARM_LIST_BINDING or "Target Farm Mob"', "it names the binding instead")
 assertTrue(not config:find("farmlist.png", 1, true), "the Farm List has no preview image")
 assertTrue(io.open(repo .. "/Art/Settings/Forever/farmlist.png", "rb") == nil, "nor its file")
 local sidebarSource = read("Settings/ConfigSidebar.lua")

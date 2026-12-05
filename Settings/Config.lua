@@ -722,20 +722,37 @@ end
 local farmListBox
 
 local function ShowFarmListSidebar()
-    local key = GetBindingKey and FarmList.BindingName and GetBindingKey(FarmList.BindingName)
-    local keyText = key and (GetBindingText and GetBindingText(key) or key) or (L.FARM_LIST_BINDING or "Target Farm Mob")
-    local description = L.FARM_LIST_DESCRIPTION or "Keep what you're {hl}farming{/hl} next to your quests. Click a name, or press {hl}{key}{/hl}, to target the nearest living one and put a skull on it.\n\nWrite one mob per line above, and a {hl}#{/hl} line names the list. The {hl}+{/hl} on the list adds your target. The key tries names from the top, as many as fit in two macros. Set the key under Key Bindings, Carpenter."
-    description = description:gsub("{key}", function() return keyText end)
+    -- The binding's name as Key Bindings lists it, never the key on it.
+    local bindingName = L.FARM_LIST_BINDING or "Target Farm Mob"
+    local description = L.FARM_LIST_DESCRIPTION or "Keep what you're {hl}farming{/hl} next to your quests. Click a name, or use the {hl}{key}{/hl} key binding, to target the nearest living one and put a skull on it.\n\nWrite one mob per line above, and a {hl}#{/hl} line names the list. The {hl}+{/hl} on the list adds your target. The key binding tries names from the top, as many as fit in two macros. Set it under Key Bindings, Carpenter."
+    description = description:gsub("{key}", function() return bindingName end)
     ShowHiddenItemSidebar(FarmList, description, nil)
     if farmListBox and ShowSidebarPanel then ShowSidebarPanel(farmListBox) end
 end
 
 -- The Farm List's text: one mob per line in a plain box as big as an
--- option's picture, with the settings list's own scroll bar beside it, as
--- far out as the list's. Typing changes the list as you go; the "+" on the
+-- option's picture, filled like the settings' search box. The mouse wheel
+-- scrolls a long list. Typing changes the list as you go; the "+" on the
 -- list changes the text here.
 local FARM_EDITOR_SIZE = 200
 local FARM_EDITOR_PADDING = 8
+-- The search box's middle piece has an even fill between its edges, so a
+-- strip from its center fills the box with the same color.
+local SEARCH_BOX_ATLAS = "common-search-border-middle"
+local SEARCH_FILL_INSET = 0.4
+
+local function SetSearchBoxFill(texture)
+    local info = C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(SEARCH_BOX_ATLAS)
+    if not (info and info.file and info.leftTexCoord) then
+        texture:SetColorTexture(0, 0, 0, 0.5)
+        return
+    end
+    texture:SetTexture(info.file)
+    local width = info.rightTexCoord - info.leftTexCoord
+    local height = info.bottomTexCoord - info.topTexCoord
+    texture:SetTexCoord(info.leftTexCoord + width * SEARCH_FILL_INSET, info.rightTexCoord - width * SEARCH_FILL_INSET,
+        info.topTexCoord + height * SEARCH_FILL_INSET, info.bottomTexCoord - height * SEARCH_FILL_INSET)
+end
 
 local function CreateFarmListEditor()
     if not sidebar or not ShowSidebarPanel then return end
@@ -744,7 +761,7 @@ local function CreateFarmListEditor()
     box:Hide()
     local background = box:CreateTexture(nil, "BACKGROUND")
     background:SetAllPoints()
-    background:SetColorTexture(1, 1, 1, 0.05)
+    SetSearchBoxFill(background)
 
     local scroll = CreateFrame("ScrollFrame", "CP_FarmListText", box)
     scroll:SetPoint("TOPLEFT", FARM_EDITOR_PADDING, -FARM_EDITOR_PADDING)
@@ -753,14 +770,6 @@ local function CreateFarmListEditor()
     scroll:SetScript("OnMouseWheel", function(self, delta)
         self:SetVerticalScroll(Clamp(self:GetVerticalScroll() - delta * 25, 0, self:GetVerticalScrollRange()))
     end)
-    if ConfigScrollBar.Create then
-        ConfigScrollBar.Create({
-            Parent = box,
-            ScrollFrame = scroll,
-            Offset = FARM_EDITOR_PADDING + 7.5,
-            Inset = -FARM_EDITOR_PADDING,
-        })
-    end
 
     -- As big as the box, so a click anywhere in it types; it grows with
     -- the text.
