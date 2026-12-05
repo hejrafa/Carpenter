@@ -2,9 +2,10 @@
 -- A fun extra on the hidden settings page. The account-wide "Farm" macro holds
 -- what you're farming, one /tar line per mob, and a list shows their names in
 -- the quest tracker, below its last section. Click a name to target the
--- nearest one and put a skull on it; press the macro to target any of them.
--- Their tooltips say what you farm them for. Edit the macro to farm
--- something else, and a "#" line names the list. The list shows while the
+-- nearest one and put a skull on it; press the macro to do that for any of
+-- them. Their tooltips say what you farm them for where the game lets addons
+-- read mob names: on Retail and Forever, not in fights or dungeons. Edit the
+-- macro to farm something else, and a "#" line names the list. The list shows while the
 -- macro exists. Clients without the sectioned tracker get a list of its own
 -- that you drag by its title.
 local _, ns = ...
@@ -40,11 +41,15 @@ FarmList.SeedMobs = SEED_MOBS
 -- Slash commands that target a unit by name.
 local TARGET_COMMANDS = { tar = true, target = true, targetexact = true }
 
--- A click marks what it targeted with a skull, through the click's own
--- macro: addons can't set raid markers on Retail and Forever. Only a living
--- enemy, and "!" keeps a skull that's already there instead of taking it off.
+-- A click, and the Farm macro, mark what they targeted with a skull through a
+-- macro line: addons can't set raid markers on Retail and Forever. Only a
+-- living enemy, and "!" keeps a skull that's already there instead of taking
+-- it off. Setting it on another mob moves it there.
 local SKULL = 8
 local MARK_COMMAND = (SLASH_TARGET_MARKER1 or "/tm") .. " [@target,harm,nodead] !" .. SKULL
+-- /tar keeps a target whose name matches, a corpse too, so a dead one is let
+-- go first and the click finds a living mob.
+local CLEAR_DEAD_COMMAND = (SLASH_CLEARTARGET1 or "/cleartarget") .. " [dead]"
 local SKULL_ICON = "|TInterface\\TargetingFrame\\UI-RaidTargetingIcon_" .. SKULL .. ":0|t"
 
 -- Tracker look, from Blizzard_ObjectiveTracker: module header, block indent,
@@ -115,28 +120,68 @@ if C_Item and C_Item.RequestLoadItemDataByID then
 end
 
 -- The body a new Farm macro starts with: a /tar line per mob, as many as fit
--- in a macro, under the seed item's name as its title when the game knows it
--- and there's room left.
-function FarmList.BuildSeedBody(locale, itemName)
+-- in a macro, and the skull line. Then, while there's room, the seed item's
+-- name as its title when the game knows it, and the line that lets go of a
+-- dead target. Before the skull, a macro had only the mobs and the title:
+-- "legacy" builds that one, to tell an untouched old macro from your edits.
+function FarmList.BuildSeedBody(locale, itemName, legacy)
     locale = locale or (GetLocale and GetLocale()) or "enUS"
     local mobs = SEED_MOBS[locale] or SEED_MOBS.enUS
     if itemName == nil then itemName = GetItemName(SEED_ITEM_ID) end
 
     local lines = {}
     local size = 0
+    local function Fits(line, room)
+        return size + #line + (size > 0 and 1 or 0) <= MAX_MACRO_BYTES - (room or 0)
+    end
+    local function Add(line, first)
+        size = size + #line + (size > 0 and 1 or 0)
+        if first then table.insert(lines, 1, line) else lines[#lines + 1] = line end
+    end
+
+    local markRoom = legacy and 0 or #MARK_COMMAND + 1
     for _, mob in ipairs(mobs) do
         local line = "/tar " .. mob
-        local added = #line + (size > 0 and 1 or 0)
-        if size + added > MAX_MACRO_BYTES then break end
-        lines[#lines + 1] = line
-        size = size + added
+        if not Fits(line, markRoom) then break end
+        Add(line)
     end
+    if not legacy then Add(MARK_COMMAND) end
 
     if type(itemName) == "string" and itemName ~= "" then
         local title = "#" .. itemName
-        if size + #title + 1 <= MAX_MACRO_BYTES then table.insert(lines, 1, title) end
+        if Fits(title) then Add(title, true) end
+    end
+    if not legacy and Fits(CLEAR_DEAD_COMMAND) then
+        -- Below the title, which names the list from the first line.
+        table.insert(lines, lines[1] and lines[1]:sub(1, 1) == "#" and 2 or 1, CLEAR_DEAD_COMMAND)
+        size = size + #CLEAR_DEAD_COMMAND + 1
     end
     return table.concat(lines, "\n")
+end
+
+-- A Farm macro that's still exactly as an older Carpenter made it, in any
+-- language, gets the lines a new one starts with. One you've edited stays
+-- as you wrote it. Out of combat only, like any macro edit.
+local function UpgradeSeedBody(body)
+    if type(body) ~= "string" or type(EditMacro) ~= "function" or type(GetMacroIndexByName) ~= "function" then
+        return body
+    end
+    local title = FarmList.Parse(body) or ""
+    for locale in pairs(SEED_MOBS) do
+        if body == FarmList.BuildSeedBody(locale, title, true) then
+            local upgraded = FarmList.BuildSeedBody(locale, title)
+            local index = GetMacroIndexByName(MACRO_NAME)
+            if not index or index == 0 then return body end
+            local icon = MACRO_ICON
+            if type(GetMacroInfo) == "function" then
+                local _, currentIcon = GetMacroInfo(index)
+                icon = currentIcon or icon
+            end
+            if pcall(EditMacro, index, MACRO_NAME, icon, upgraded) then return upgraded end
+            return body
+        end
+    end
+    return body
 end
 
 -- The hidden page's row. A seed macro is created once and then left as you
@@ -619,7 +664,7 @@ function FarmList.Refresh()
         return
     end
 
-    local body = ReadMacroBody()
+    local body = UpgradeSeedBody(ReadMacroBody())
     local title, found = FarmList.Parse(body)
     entries = found
     listTitle = title
@@ -638,7 +683,7 @@ function FarmList.Refresh()
     list.Header.Text:SetText(title or L.SECTION_FARMING or "Farming")
     for index, entry in ipairs(found) do
         local row = rows[index] or CreateRow(index)
-        clickers[index]:SetAttribute("macrotext", entry.command .. "\n" .. MARK_COMMAND)
+        clickers[index]:SetAttribute("macrotext", CLEAR_DEAD_COMMAND .. "\n" .. entry.command .. "\n" .. MARK_COMMAND)
         row.Text:SetText(entry.name)
     end
     if inTracker then
@@ -689,8 +734,9 @@ local function HasLine(tooltip, text)
     return false
 end
 
--- A mob on the list says what you farm it for. A name the game hides, as it
--- does in combat, can't be matched, so it gets nothing.
+-- A mob on the list says what you farm it for. Retail and Forever hide the
+-- names of mobs from addons in fights and on dungeon and raid maps; a hidden
+-- name can't be matched, so it gets nothing.
 function FarmList.GetTooltipLine(unitName)
     local name = ReadableString(unitName)
     if #entries == 0 or not name or not IsOnList(name) then return nil end

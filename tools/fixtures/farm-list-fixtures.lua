@@ -37,7 +37,10 @@ ObjectiveTrackerLineFont = {}
 local inCombat = false
 InCombatLockdown = function() return inCombat end
 SLASH_TARGET_MARKER1 = "/tm"
-local MARK = "\n/tm [@target,harm,nodead] !8"
+local MARK_LINE = "/tm [@target,harm,nodead] !8"
+local MARK = "\n" .. MARK_LINE
+local CLEAR_LINE = "/cleartarget [dead]"
+local CLEAR = CLEAR_LINE .. "\n"
 
 -- Hidden values: only this sentinel is secret. Like the game's, it errors on
 -- math, length, joining, ordering, indexing and method calls. Plain Lua can't
@@ -276,14 +279,26 @@ for _, code in ipairs(seedLocales) do
         local body = FarmList.BuildSeedBody(code, name)
         assertTrue(#body <= 255, code .. " seed must fit in a macro (" .. #body .. " bytes)")
         local seedTitle, seeded = FarmList.Parse(body)
-        local roomForTitle = #FarmList.BuildSeedBody(code, "") + #name + 2 <= 255
-        assertEqual(seedTitle, (name ~= "" and roomForTitle) and name or nil, code .. " seed title")
+        -- Every mob and the skull first, then the title, then letting go of a corpse.
+        local tarLines = {}
+        for _, mob in ipairs(mobs) do tarLines[#tarLines + 1] = "/tar " .. mob end
+        local core = #table.concat(tarLines, "\n") + 1 + #MARK_LINE
+        local roomForTitle = name ~= "" and core + #name + 2 <= 255
+        assertEqual(seedTitle, roomForTitle and name or nil, code .. " seed title")
+        local roomForClear = core + (roomForTitle and #name + 2 or 0) + #CLEAR_LINE + 1 <= 255
+        assertEqual(body:find(CLEAR_LINE, 1, true) ~= nil, roomForClear, code .. " seed lets go of a corpse when there's room")
+        assertEqual(body:sub(-#MARK_LINE), MARK_LINE, code .. " seed ends with the skull")
         assertEqual(#seeded, #mobs, code .. " seed should list every mob")
         for index, mob in ipairs(mobs) do
             assertEqual(seeded[index].name, mob, code .. " seed mob " .. index)
         end
     end
 end
+-- Long names leave room for the skull: a mob that would crowd it out is left off.
+FarmList.SeedMobs.xxXX = { string.rep("a", 120), string.rep("b", 120) }
+local crowded = FarmList.BuildSeedBody("xxXX", "")
+FarmList.SeedMobs.xxXX = nil
+assertEqual(crowded, CLEAR .. "/tar " .. string.rep("a", 120) .. MARK, "the skull line always fits")
 assertEqual(FarmList.BuildSeedBody("itIT", ""), FarmList.BuildSeedBody("enUS", ""), "Italian falls back to English names")
 assertEqual(FarmList.BuildSeedBody("esMX", ""), FarmList.BuildSeedBody("esES", ""), "Latin American Spanish uses the Spanish names")
 assertEqual(FarmList.BuildSeedBody("enUS", "Ginn-su Sword"), "#Ginn-su Sword\n" .. FarmList.BuildSeedBody("enUS", ""), "the title goes on top")
@@ -302,6 +317,39 @@ assertTrue(#macro.name <= 16 and type(macro.icon) == "number", "macro name and i
 local ok, result = RPMacros.Install(macro)
 assertTrue(ok and result == "created", "checking the row should create the macro")
 assertEqual(macros[1].body, FarmList.BuildSeedBody("enUS", "Ginn-su Sword"), "a new macro starts with the seed list")
+assertEqual(macros[1].body, table.concat({
+    "#Ginn-su Sword", CLEAR_LINE,
+    "/tar Stonevault Brawler", "/tar Stonevault Mauler", "/tar Shadowforge Geologist", "/tar Earthen Sculptor",
+    "/tar Stonevault Geomancer", "/tar Stone Steward", "/tar Shrike Bat",
+    MARK_LINE,
+}, "\n"), "the seed lets go of a corpse, targets a mob and marks it with the skull")
+
+-- A Farm macro from before the skull, still as it was made, gets the new
+-- lines; one you've edited stays as you wrote it.
+local seeded = macros[1].body
+for _, old in ipairs({ { "enUS", "Ginn-su Sword" }, { "enUS", "" }, { "ruRU", "" }, { "deDE", "Ginn-su-Schwert" } }) do
+    macros[1].body = FarmList.BuildSeedBody(old[1], old[2], true)
+    local before = edits
+    fire("UPDATE_MACROS")
+    assertEqual(macros[1].body, FarmList.BuildSeedBody(old[1], old[2]), old[1] .. " old Farm macro gets the skull line")
+    assertEqual(edits, before + 1, old[1] .. " old Farm macro is edited once")
+    assertEqual(macros[1].name, "Farm", "the upgrade keeps the macro's name")
+    fire("UPDATE_MACROS")
+    assertEqual(edits, before + 1, old[1] .. " an upgraded macro is left alone after")
+end
+macros[1] = { name = "Farm", icon = 134400, body = FarmList.BuildSeedBody("enUS", "Ginn-su Sword", true) }
+GetMacroInfo = function(index) return macros[index].name, macros[index].icon, macros[index].body end
+fire("UPDATE_MACROS")
+GetMacroInfo = nil
+assertEqual(macros[1].icon, 134400, "the upgrade keeps an icon you picked")
+local yours = FarmList.BuildSeedBody("enUS", "Ginn-su Sword", true) .. "\n/tar Kobold Tunneler"
+macros[1].body = yours
+local before = edits
+fire("UPDATE_MACROS")
+assertTrue(macros[1].body == yours and edits == before, "an old Farm macro you edited stays as you wrote it")
+macros[1].body = seeded
+edits = 0
+fire("UPDATE_MACROS")
 fire("UPDATE_MACROS")
 
 local list = assert(FarmList.GetFrame(), "the macro should bring up the list")
@@ -328,7 +376,7 @@ for index, row in ipairs(rows) do
     local clicker = assert(clickers[index], "row " .. index .. " needs a button")
     assertEqual(clicker.parent, UIParent, "row " .. index .. "'s button stays out of the list")
     assertEqual(clicker.attributes.type, "macro", "row " .. index .. " runs a macro")
-    assertEqual(clicker.attributes.macrotext, "/tar " .. mob .. MARK, "row " .. index .. " targets its mob and marks it")
+    assertEqual(clicker.attributes.macrotext, CLEAR .. "/tar " .. mob .. MARK, "row " .. index .. " lets go of a corpse, targets its mob and marks it")
     assertEqual(clicker.attributes.useOnKeyDown, false, "row " .. index .. " targets once, on mouse up")
     assertEqual(clicker.clicks and clicker.clicks[1], "LeftButtonUp", "row " .. index .. " answers left clicks")
 end
@@ -437,7 +485,7 @@ assertEqual(list.Header.Text.text, "Felcloth", "the header follows the macro")
 assertEqual(#rows, 2, "rows for removed mobs hide")
 assertEqual(#classic.shownClickers(), 2, "buttons for removed mobs hide")
 assertEqual(rows[2].Text.text, "Jadefire Felsworn", "rows follow the macro")
-assertEqual(clickers[2].attributes.macrotext, "/tar [nodead] Jadefire Felsworn" .. MARK, "rows keep the macro's conditions")
+assertEqual(clickers[2].attributes.macrotext, CLEAR .. "/tar [nodead] Jadefire Felsworn" .. MARK, "rows keep the macro's conditions")
 ok, result = RPMacros.Install(macro)
 assertTrue(ok and result == "updated" and edits == 0, "checking again must never rewrite the Farm macro")
 assertTrue(macros[1].body:find("Felcloth", 1, true) ~= nil, "your Farm macro stays as you wrote it")
@@ -465,7 +513,7 @@ assertTrue(Carpenter.AfterCombatQueue.FarmList ~= nil, "the list should catch up
 inCombat = false
 Carpenter:RunAfterCombatQueue()
 assertEqual(list.Header.Text.text, "Runecloth", "the list catches up after combat")
-assertEqual(clickers[1].attributes.macrotext, "/tar Winterfall Shaman" .. MARK, "buttons catch up after combat")
+assertEqual(clickers[1].attributes.macrotext, CLEAR .. "/tar Winterfall Shaman" .. MARK, "buttons catch up after combat")
 
 -- Collapse, like the tracker's minimize button, only out of combat.
 local minimize = assert(list.Header.MinimizeButton, "the header needs the tracker's minimize button")
@@ -572,7 +620,7 @@ tooltipName, tooltipUnit = SECRET, "target"
 postCalls[1].callback(GameTooltip)
 assertEqual(#tooltipLines, 0, "a hidden name on a unit frame's tooltip gets nothing")
 ClearTooltip()
-assertEqual(retail.clickers()[7].attributes.macrotext, "/tar Shrike Bat" .. MARK, "a click targets and marks with a skull")
+assertEqual(retail.clickers()[7].attributes.macrotext, CLEAR .. "/tar Shrike Bat" .. MARK, "a click targets and marks with a skull")
 for _, clicker in ipairs(retail.clickers()) do
     assertEqual(clicker.parent, UIParent, "buttons stay out of the tracker, so it never turns protected")
 end
