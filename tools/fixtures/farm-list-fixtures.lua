@@ -976,21 +976,30 @@ assertTrue(not config:find("FarmList.Macros", 1, true), "the hidden page makes n
 assertContains(config, 'name = "CP_FarmListCheck"', "Farming section checkbox")
 assertContains(config, "isChecked = function() return FarmList.IsEnabled() end", "the checkbox shows whether the list is on")
 assertContains(config, "FarmList.SetEnabled(checked)", "the checkbox turns the list on and off")
-assertContains(config, "widgets[#widgets + 1] = CreateFarmListEditor()", "a text box for the list")
-assertContains(config, 'CreateFrame("Frame", nil, content, macroLook and "TooltipBackdropTemplate" or nil)',
-    "the text box has the macro frame's border")
-assertContains(config, 'macroLook and "ScrollFrameTemplate" or "UIPanelScrollFrameTemplate"',
-    "and its scroll bar")
-assertContains(config, 'box:SetPoint("TOPLEFT", content, "TOPLEFT", 0, yPos - 4)\n    box:SetPoint("TOPRIGHT", content, "TOPRIGHT", 0, yPos - 4)',
-    "the text box is as wide as the rows above it")
-assertContains(read("Settings/Config.lua"), 'row:SetPoint("TOPLEFT", 0, yPos)\n    row:SetPoint("TOPRIGHT", 0, yPos)',
-    "rows span the page, as the text box does")
+-- The text box sits in the sidebar where an option's picture goes: a plain
+-- box with the settings list's own scroll bar, the description below it.
+assertContains(config, 'local box = CreateFrame("Frame", "CP_FarmListBox", sidebar)', "the text box lives in the sidebar")
+assertContains(config, "ShowHiddenItemSidebar(FarmList, description, nil)", "the Farm List has no picture")
+assertContains(config, "if farmListBox and ShowSidebarPanel then ShowSidebarPanel(farmListBox) end",
+    "its text box takes the picture's place")
+assertContains(config, "ConfigScrollBar.Create({\n            Parent = box,\n            ScrollFrame = scroll,",
+    "with the settings list's own scroll bar")
+assertTrue(not config:find("TooltipBackdropTemplate", 1, true) and not config:find("Common-Input-Border", 1, true),
+    "and none of the game's input box art")
 assertContains(config, "if userInput then FarmList.SetText(self:GetText(), true) end", "typing changes the list")
 assertContains(config, "FarmList.SetChangeCallback(", "the text box follows the +")
+assertContains(config, 'box:SetScript("OnHide", function() edit:ClearFocus() end)', "a hidden text box stops taking keys")
+assertContains(config, "ShowHiddenPageSidebar = ShowFarmListSidebar",
+    "leaving the list keeps the Farm List up, so the mouse can reach its text box")
 assertContains(config, "GetBindingKey(FarmList.BindingName)", "the sidebar names the bound key")
-assertContains(config, 'local FARM_LIST_IMAGE = GetSettingsImage(nil, "farmlist.png")', "Farming section preview")
-assertContains(config, '["farmlist.png"] = true', "Farming preview listed for Forever")
-assertTrue(io.open(repo .. "/Art/Settings/Forever/farmlist.png", "rb") ~= nil, "Farming preview image")
+assertTrue(not config:find("farmlist.png", 1, true), "the Farm List has no preview image")
+assertTrue(io.open(repo .. "/Art/Settings/Forever/farmlist.png", "rb") == nil, "nor its file")
+local sidebarSource = read("Settings/ConfigSidebar.lua")
+assertContains(sidebarSource, "ShowPanel = ShowSidePanel", "the sidebar takes a panel in the picture's place")
+for _, reset in ipairs({ "local function SetSidebarDefault()\n        HideSidePanel()",
+    "local function ToggleSideImage(path)\n        HideSidePanel()" }) do
+    assertContains(sidebarSource, reset, "any other sidebar puts the panel away")
+end
 assertContains(read("Bindings.xml"), '<Binding name="' .. FarmList.BindingName .. '" category="BINDING_HEADER_CARPENTER"/>',
     "the binding is under Key Bindings, Carpenter")
 assertContains(read("Core/Carpenter.lua"), '_G["BINDING_NAME_' .. FarmList.BindingName .. '"] = L.FARM_LIST_BINDING',

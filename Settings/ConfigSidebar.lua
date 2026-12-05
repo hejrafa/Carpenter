@@ -72,6 +72,15 @@ function Sidebar.Create(context)
 
     local HideAllSideContent
 
+    -- A frame of an option's own in the image's place, like the Farm List's
+    -- text box. Any other option's sidebar puts it away.
+    local sidePanel
+
+    local function HideSidePanel()
+        if sidePanel then sidePanel:Hide() end
+        sidePanel = nil
+    end
+
     local function ShowSideContent()
         HideAllSideContent()
         sideContent:ClearAllPoints()
@@ -88,6 +97,7 @@ function Sidebar.Create(context)
     end
 
     local function SetSidebarDefault()
+        HideSidePanel()
         sideImage:Hide()
         sideDesc:ClearAllPoints()
         sideDesc:SetSize(200, 0)
@@ -100,6 +110,7 @@ function Sidebar.Create(context)
     end
 
     local function ToggleSideImage(path)
+        HideSidePanel()
         sideDesc:ClearAllPoints()
         sideDesc:SetJustifyH("LEFT")
         sideDesc:SetJustifyV("TOP")
@@ -113,6 +124,18 @@ function Sidebar.Create(context)
             sideImage:Hide()
             sideDesc:SetPoint("TOPLEFT", sidebar, "TOPLEFT", 20, -SIDE_GAP)
         end
+    end
+
+    -- Shows panel where the image goes, with the description below it. Call
+    -- after the option's description is set.
+    local function ShowSidePanel(panel)
+        ToggleSideImage(nil)
+        sidePanel = panel
+        panel:ClearAllPoints()
+        panel:SetPoint("TOP", sidebar, "TOP", 0, -SIDE_GAP)
+        panel:Show()
+        sideDesc:ClearAllPoints()
+        sideDesc:SetPoint("TOPLEFT", panel, "BOTTOMLEFT", 0, -SIDE_GAP)
     end
 
     -- =========================
@@ -503,6 +526,7 @@ function Sidebar.Create(context)
         Content = sideContent,
         SetDefault = SetSidebarDefault,
         ToggleImage = ToggleSideImage,
+        ShowPanel = ShowSidePanel,
         ShowContent = ShowSideContent,
         HideAllContent = HideAllSideContent,
         SideLogic = {

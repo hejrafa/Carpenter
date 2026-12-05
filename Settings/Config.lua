@@ -31,7 +31,6 @@ local FOREVER_SETTINGS_IMAGES = {
     ["damagemeter.png"] = true,
     ["error.png"] = true,
     ["explorer.png"] = true,
-    ["farmlist.png"] = true,
     ["hidequesttrack.png"] = true,
     ["keybind.png"] = true,
     ["layout.png"] = true,
@@ -201,6 +200,7 @@ local sideContent = sidebarApi.Content
 local SetSidebarDefault = sidebarApi.SetDefault or function() end
 local ToggleSideImage = sidebarApi.ToggleImage or function() end
 local ShowSidebarContent = sidebarApi.ShowContent or function() end
+local ShowSidebarPanel = sidebarApi.ShowPanel
 local SIDE_GAP = sidebarApi.SideGap or 16
 local hiddenSettingsShown = false
 local ShowHiddenPageSidebar
@@ -716,84 +716,60 @@ local function SetRPMacroInstalled(macro, installed, description, image)
     SetHiddenPageStatus(RP_MACRO_MESSAGES[result] or L.RP_MACRO_FAILED or "Carpenter couldn't build the macro.", ok)
 end
 
--- The Farm List's sidebar. {key} is the key bound to Target Farm Mob, else
+-- The Farm List's sidebar: its text box where an option's picture goes, and
+-- the description below it. {key} is the key bound to Target Farm Mob, else
 -- the binding's name.
-local FARM_LIST_IMAGE = GetSettingsImage(nil, "farmlist.png")
+local farmListBox
 
 local function ShowFarmListSidebar()
     local key = GetBindingKey and FarmList.BindingName and GetBindingKey(FarmList.BindingName)
     local keyText = key and (GetBindingText and GetBindingText(key) or key) or (L.FARM_LIST_BINDING or "Target Farm Mob")
-    local description = L.FARM_LIST_DESCRIPTION or "Keep what you're {hl}farming{/hl} next to your quests. Click a name, or press {hl}{key}{/hl}, to target the nearest living one and put a skull on it. Outside fights and dungeons, its tooltip names the list.\n\nWrite one mob per line below, and a {hl}#{/hl} line names the list. The {hl}+{/hl} on the list adds your target. Set the key under Key Bindings, Carpenter."
+    local description = L.FARM_LIST_DESCRIPTION or "Keep what you're {hl}farming{/hl} next to your quests. Click a name, or press {hl}{key}{/hl}, to target the nearest living one and put a skull on it. Outside fights and dungeons, its tooltip names the list.\n\nWrite one mob per line above, and a {hl}#{/hl} line names the list. The {hl}+{/hl} on the list adds your target. Set the key under Key Bindings, Carpenter."
     description = description:gsub("{key}", function() return keyText end)
-    ShowHiddenItemSidebar(FarmList, description, FARM_LIST_IMAGE)
+    ShowHiddenItemSidebar(FarmList, description, nil)
+    if farmListBox and ShowSidebarPanel then ShowSidebarPanel(farmListBox) end
 end
 
--- The Farm List's text: one mob per line, in a box like the macro frame's,
--- the tooltip border around the text and its thin scroll bar, as wide as the
--- rows above. Typing changes the list as you go; the "+" on the list changes
--- the text here.
-local FARM_EDITOR_HEIGHT = 150
-
-local function HasTemplate(template)
-    return C_XMLUtil and C_XMLUtil.GetTemplateInfo and C_XMLUtil.GetTemplateInfo(template) ~= nil or false
-end
-
--- Where a client lacks the macro frame's templates: the input box border and
--- the older scroll bar, which is wider and has its own arrows.
-local INPUT_BORDER = "Interface\\Common\\Common-Input-Border-"
-
-local function AddInputBorder(box)
-    local function Piece(suffix)
-        local texture = box:CreateTexture(nil, "BACKGROUND")
-        texture:SetTexture(INPUT_BORDER .. suffix)
-        return texture
-    end
-    local topLeft, topRight = Piece("TL"), Piece("TR")
-    local bottomLeft, bottomRight = Piece("BL"), Piece("BR")
-    for _, corner in ipairs({ topLeft, topRight, bottomLeft, bottomRight }) do corner:SetSize(8, 8) end
-    topLeft:SetPoint("TOPLEFT")
-    topRight:SetPoint("TOPRIGHT")
-    bottomLeft:SetPoint("BOTTOMLEFT")
-    bottomRight:SetPoint("BOTTOMRIGHT")
-    local function Edge(suffix, from, fromPoint, to, toPoint)
-        local texture = Piece(suffix)
-        texture:SetPoint("TOPLEFT", from, fromPoint)
-        texture:SetPoint("BOTTOMRIGHT", to, toPoint)
-        return texture
-    end
-    Edge("T", topLeft, "TOPRIGHT", topRight, "BOTTOMLEFT")
-    Edge("B", bottomLeft, "TOPRIGHT", bottomRight, "BOTTOMLEFT")
-    local left = Edge("L", topLeft, "BOTTOMLEFT", bottomLeft, "TOPRIGHT")
-    local right = Edge("R", topRight, "BOTTOMLEFT", bottomRight, "TOPRIGHT")
-    Edge("M", left, "TOPRIGHT", right, "BOTTOMLEFT")
-end
+-- The Farm List's text: one mob per line in a plain box as big as an
+-- option's picture, with the settings list's own scroll bar beside it, as
+-- far out as the list's. Typing changes the list as you go; the "+" on the
+-- list changes the text here.
+local FARM_EDITOR_SIZE = 200
+local FARM_EDITOR_PADDING = 8
 
 local function CreateFarmListEditor()
-    local macroLook = HasTemplate("TooltipBackdropTemplate") and HasTemplate("ScrollFrameTemplate")
-    local box = CreateFrame("Frame", nil, content, macroLook and "TooltipBackdropTemplate" or nil)
-    box:SetPoint("TOPLEFT", content, "TOPLEFT", 0, yPos - 4)
-    box:SetPoint("TOPRIGHT", content, "TOPRIGHT", 0, yPos - 4)
-    box:SetHeight(FARM_EDITOR_HEIGHT)
-    if not macroLook then AddInputBorder(box) end
+    if not sidebar or not ShowSidebarPanel then return end
+    local box = CreateFrame("Frame", "CP_FarmListBox", sidebar)
+    box:SetSize(FARM_EDITOR_SIZE, FARM_EDITOR_SIZE)
+    box:Hide()
+    local background = box:CreateTexture(nil, "BACKGROUND")
+    background:SetAllPoints()
+    background:SetColorTexture(1, 1, 1, 0.05)
 
-    -- Laid out as Blizzard_MacroUI lays out its text: 10 in from the
-    -- border's left, the scroll bar 6 right of the text.
-    local textRight = macroLook and 26 or 32
-    local scroll = CreateFrame("ScrollFrame", "CP_FarmListText", box,
-        macroLook and "ScrollFrameTemplate" or "UIPanelScrollFrameTemplate")
-    scroll:SetPoint("TOPLEFT", 10, -6)
-    scroll:SetPoint("BOTTOMRIGHT", -textRight, 4)
-    if macroLook and scroll.ScrollBar then
-        scroll.ScrollBar:ClearAllPoints()
-        scroll.ScrollBar:SetPoint("TOPLEFT", scroll, "TOPRIGHT", 6, -4)
-        scroll.ScrollBar:SetPoint("BOTTOMLEFT", scroll, "BOTTOMRIGHT", 6, 5)
+    local scroll = CreateFrame("ScrollFrame", "CP_FarmListText", box)
+    scroll:SetPoint("TOPLEFT", FARM_EDITOR_PADDING, -FARM_EDITOR_PADDING)
+    scroll:SetPoint("BOTTOMRIGHT", -FARM_EDITOR_PADDING, FARM_EDITOR_PADDING)
+    scroll:EnableMouseWheel(true)
+    scroll:SetScript("OnMouseWheel", function(self, delta)
+        self:SetVerticalScroll(Clamp(self:GetVerticalScroll() - delta * 25, 0, self:GetVerticalScrollRange()))
+    end)
+    if ConfigScrollBar.Create then
+        ConfigScrollBar.Create({
+            Parent = box,
+            ScrollFrame = scroll,
+            Offset = FARM_EDITOR_PADDING + 7.5,
+            Inset = -FARM_EDITOR_PADDING,
+        })
     end
 
+    -- As big as the box, so a click anywhere in it types; it grows with
+    -- the text.
+    local textSize = FARM_EDITOR_SIZE - 2 * FARM_EDITOR_PADDING
     local edit = CreateFrame("EditBox", nil, scroll)
     edit:SetMultiLine(true)
     edit:SetAutoFocus(false)
     edit:SetFontObject(GameFontHighlightSmall)
-    edit:SetSize(1, 1)
+    edit:SetSize(textSize, textSize)
     scroll:SetScrollChild(edit)
     -- Keep the cursor in view as you type past the bottom.
     edit.cursorOffset, edit.cursorHeight = 0, 0
@@ -806,23 +782,16 @@ local function CreateFarmListEditor()
         if ScrollingEdit_OnTextChanged then ScrollingEdit_OnTextChanged(self, scroll) end
         if userInput then FarmList.SetText(self:GetText(), true) end
     end)
-    edit:SetScript("OnEnter", ShowFarmListSidebar)
 
-    -- A click anywhere in the box types in it.
-    box:EnableMouse(true)
-    box:SetScript("OnMouseDown", function() edit:SetFocus() end)
-    box:SetScript("OnEnter", ShowFarmListSidebar)
-    box:SetScript("OnSizeChanged", function(_, width)
-        if width and width > 10 + textRight then edit:SetWidth(width - 10 - textRight) end
-    end)
     box:SetScript("OnShow", function()
         if not edit:HasFocus() then edit:SetText(FarmList.GetText()) end
     end)
+    -- Another option's sidebar, or closing the settings, ends the typing.
+    box:SetScript("OnHide", function() edit:ClearFocus() end)
     FarmList.SetChangeCallback(function()
-        if box:IsShown() and not edit:HasFocus() then edit:SetText(FarmList.GetText()) end
+        if box:IsVisible() and not edit:HasFocus() then edit:SetText(FarmList.GetText()) end
     end)
-    yPos = yPos - (FARM_EDITOR_HEIGHT + 20)
-    return box
+    farmListBox = box
 end
 
 local function CreateHiddenPage()
@@ -875,7 +844,10 @@ local function CreateHiddenPage()
                 ShowFarmListSidebar()
             end,
         })
-        widgets[#widgets + 1] = CreateFarmListEditor()
+        CreateFarmListEditor()
+        -- Leaving the list shows the Farm List, so its text box is still
+        -- there when the mouse reaches it past the rows on the way.
+        ShowHiddenPageSidebar = ShowFarmListSidebar
     end
 
     return widgets, yPos
