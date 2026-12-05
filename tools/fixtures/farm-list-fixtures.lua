@@ -785,9 +785,14 @@ for _, code in ipairs({ "enUS", "deDE", "esES", "esMX", "frFR", "itIT", "koKR", 
         assertContains(strings, "L." .. key .. " = ", code .. " " .. key)
     end
     local description = strings:match('L%.FARM_LIST_DESCRIPTION = "(.-)"\n')
-    for _, needle in ipairs({ "{name}", "{body}", "{hl}/tar{/hl}", "{hl}#{/hl}" }) do
+    for _, needle in ipairs({ "{name}", "{hl}/tar{/hl}", "{hl}#{/hl}" }) do
         assertContains(description, needle, code .. " FARM_LIST_DESCRIPTION " .. needle)
     end
+    -- The sidebar has room for a short text under the preview, not the
+    -- whole macro.
+    local characters = select(2, description:gsub("[^\128-\191]", ""))
+    assertTrue(not description:find("{body}", 1, true) and characters <= 450,
+        code .. " FARM_LIST_DESCRIPTION fits the sidebar (" .. characters .. " characters)")
     local tooltip = strings:match('L%.FARM_LIST_TOOLTIP = "(.-)"\n')
     local _, placeholders = tooltip:gsub("%%s", "")
     assertEqual(placeholders, 1, code .. " FARM_LIST_TOOLTIP takes the list's name once")
