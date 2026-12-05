@@ -39,6 +39,24 @@ FarmList.SeedMobs = SEED_MOBS
 local TARGET_COMMANDS = { tar = true, target = true, targetexact = true }
 local TARGET_SLASH = SLASH_TARGET1 or "/target"
 
+-- Since 11.0 the game runs no more than 255 bytes of macro text from one
+-- button press, the same as a macro, so the macros here use each command's
+-- shortest name.
+local MACRO_LIMIT = 255
+local function ShortestSlash(key, fallback)
+    local shortest = fallback
+    local index = 1
+    local command = _G["SLASH_" .. key .. index]
+    while type(command) == "string" do
+        if #command < #shortest then shortest = command end
+        index = index + 1
+        command = _G["SLASH_" .. key .. index]
+    end
+    return shortest
+end
+local MACRO_TARGET = ShortestSlash("TARGET", "/target")
+local MACRO_TARGET_EXACT = ShortestSlash("TARGET_EXACT", "/targetexact")
+
 -- A click, and the key binding, mark what they targeted with a skull: only a
 -- living enemy, and a skull that's already there stays. Setting it on
 -- another mob moves it there. On Retail and Forever only secure code may set
@@ -47,22 +65,30 @@ local TARGET_SLASH = SLASH_TARGET1 or "/target"
 -- refused. /click is a secure command, and the button it presses sets the
 -- marker with the secure "raidtarget" action, made for this.
 local SKULL = 8
-local SKULL_BUTTON_NAME = "CarpenterFarmSkull"
-local MARK_COMMAND = (SLASH_CLICK1 or "/click") .. " [@target,harm,nodead] " .. SKULL_BUTTON_NAME
+local SKULL_BUTTON_NAME = "CP_FarmSkull"
+-- The skull button turns a click on an enemy into this button. Only it has
+-- an action, so nothing else gets the skull.
+local SKULL_ON_ENEMY = "skull"
+local MARK_COMMAND = ShortestSlash("CLICK", "/click") .. " " .. SKULL_BUTTON_NAME
 -- How Farm macros Carpenter made used to set it.
 local OLD_MARK_COMMAND = (SLASH_TARGET_MARKER1 or "/tm") .. " [@target,harm,nodead] !" .. SKULL
 -- /tar takes the nearest mob with the name, a corpse too, and keeps a target
 -- that already has the name. So the target is let go first, and a corpse is
 -- let go at the end.
-local CLEAR_COMMAND = SLASH_CLEARTARGET1 or "/cleartarget"
+local CLEAR_COMMAND = ShortestSlash("CLEARTARGET", "/cleartarget")
 local CLEAR_DEAD_COMMAND = CLEAR_COMMAND .. " [dead]"
+-- The same lines as Farm macros Carpenter made had them.
+local OLD_CLEAR_COMMAND = SLASH_CLEARTARGET1 or "/cleartarget"
+local OLD_CLEAR_DEAD_COMMAND = OLD_CLEAR_COMMAND .. " [dead]"
 -- Macro conditions test the target you have, not the one /tar finds. After
 -- the first name, a /tar only runs while that target is dead or no enemy, so
 -- the first name whose nearest mob lives wins.
 local UNLESS_FOUND = "[dead][noharm]"
 -- The key binding presses this button. A macro can't: the game won't let a
--- macro run another macro, through /click either.
+-- macro run another macro, through /click either. The key's press runs one
+-- macro and its release a second, so the binding has twice the room.
 local TARGET_BUTTON_NAME = "CarpenterFarmTarget"
+local PRESS = "press"
 FarmList.BindingName = "CLICK " .. TARGET_BUTTON_NAME .. ":LeftButton"
 local SKULL_ICON = "|TInterface\\TargetingFrame\\UI-RaidTargetingIcon_" .. SKULL .. ":0|t"
 
@@ -167,24 +193,59 @@ function FarmList.BuildSeedText(locale, itemName)
     return FarmList.Format(title, found)
 end
 
--- What the key binding runs: the target let go, every name in order, each
+-- A line that targets the nearest mob with the entry's name. With check,
+-- only while no living enemy is targeted.
+local function TargetLine(entry, check)
+    local slash = entry.exact and MACRO_TARGET_EXACT or MACRO_TARGET
+    return slash .. " " .. (check and UNLESS_FOUND .. " " or "") .. entry.name
+end
+
+local function TextSize(lines)
+    local size = #lines - 1
+    for _, line in ipairs(lines) do size = size + #line end
+    return size
+end
+
+-- What the key binding runs: the target let go, the names from the top, each
 -- after the first only while no living enemy is targeted, a corpse let go,
--- then the skull.
+-- then the skull. A name on the list twice is tried once. Returns the macro
+-- for the key's press and, when it doesn't all fit in one, the macro for its
+-- release: more names, the corpse and the skull. Names past both are left to
+-- clicks.
 function FarmList.BuildTargetText(found)
-    local lines = { CLEAR_COMMAND }
-    for index, entry in ipairs(found) do
-        local check = index > 1 and UNLESS_FOUND .. " " or ""
-        lines[#lines + 1] = entry.slash .. " " .. check .. entry.name
+    local names, seen = {}, {}
+    for _, entry in ipairs(found) do
+        local key = entry.name:lower()
+        if not seen[key] then
+            seen[key] = true
+            names[#names + 1] = TargetLine(entry, #names > 0)
+        end
     end
-    lines[#lines + 1] = CLEAR_DEAD_COMMAND
-    lines[#lines + 1] = MARK_COMMAND
-    return table.concat(lines, "\n")
+
+    local press = { CLEAR_COMMAND }
+    for _, line in ipairs(names) do press[#press + 1] = line end
+    press[#press + 1] = CLEAR_DEAD_COMMAND
+    press[#press + 1] = MARK_COMMAND
+    if TextSize(press) <= MACRO_LIMIT then return table.concat(press, "\n") end
+
+    press = { CLEAR_COMMAND }
+    local index = 1
+    while names[index] and TextSize(press) + 1 + #names[index] <= MACRO_LIMIT do
+        press[#press + 1] = names[index]
+        index = index + 1
+    end
+    local release = { CLEAR_DEAD_COMMAND, MARK_COMMAND }
+    while names[index] and TextSize(release) + 1 + #names[index] <= MACRO_LIMIT do
+        table.insert(release, #release - 1, names[index])
+        index = index + 1
+    end
+    return table.concat(press, "\n"), table.concat(release, "\n")
 end
 
 -- What a click on a name runs: the nearest mob with that name, never a
 -- corpse, and the skull.
 local function BuildClickText(entry)
-    return table.concat({ CLEAR_COMMAND, entry.slash .. " " .. entry.name, CLEAR_DEAD_COMMAND, MARK_COMMAND }, "\n")
+    return table.concat({ CLEAR_COMMAND, TargetLine(entry), CLEAR_DEAD_COMMAND, MARK_COMMAND }, "\n")
 end
 
 -- =========================
@@ -280,7 +341,7 @@ local function ReadFarmMacro(body)
         if line == OLD_MARK_COMMAND or line == CLICK_COMMAND then
             made = true
         elseif not (line:sub(1, 1) == "#" or (command and TARGET_COMMANDS[command:lower()])
-            or line == CLEAR_COMMAND or line == CLEAR_DEAD_COMMAND) then
+            or line == OLD_CLEAR_COMMAND or line == OLD_CLEAR_DEAD_COMMAND) then
             only = false
         end
     end
@@ -827,31 +888,41 @@ local function CreateList()
     if not inTracker then MakeMovable() end
 end
 
--- The button the mark line presses: the skull on your target. /click presses
--- it with a mouse button's release, so it acts on that, whatever
--- ActionButtonUseKeyDown says.
+-- The button the mark line presses: the skull on your target, if it's an
+-- enemy. /click presses it with a mouse button's release, so it acts on that,
+-- whatever ActionButtonUseKeyDown says. With Ctrl or Shift held, the game only
+-- reads "*" attributes for a turned button, hence "*type-skull".
 local function CreateSkullButton()
     if skullButton then return end
     skullButton = CreateFrame("Button", SKULL_BUTTON_NAME, nil, "SecureActionButtonTemplate")
     skullButton:RegisterForClicks("AnyUp")
     skullButton:SetAttribute("useOnKeyDown", false)
-    skullButton:SetAttribute("type", "raidtarget")
     skullButton:SetAttribute("unit", "target")
+    skullButton:SetAttribute("harmbutton", SKULL_ON_ENEMY)
+    skullButton:SetAttribute("*type-" .. SKULL_ON_ENEMY, "raidtarget")
     skullButton:SetAttribute("marker", SKULL)
     skullButton:SetAttribute("action", "set")
 end
 
 -- The button the key binding presses. It's never shown: a key binding
--- presses it wherever it is, also in combat. It acts on the key's down or up
--- press as your action buttons do.
+-- presses it wherever it is, also in combat. The key's press runs the first
+-- macro and its release the second, the way action buttons run spells you
+-- hold down: the press is turned into the "press" button, whose macro is
+-- "*macrotext-press".
 local function SetTargetText(found)
     if not targetButton then
         if #found == 0 then return end
         targetButton = CreateFrame("Button", TARGET_BUTTON_NAME, nil, "SecureActionButtonTemplate")
         targetButton:RegisterForClicks("AnyUp", "AnyDown")
+        targetButton:SetAttribute("pressAndHoldAction", true)
+        targetButton:SetAttribute("downbutton", PRESS)
         targetButton:SetAttribute("type", "macro")
+        targetButton:SetAttribute("typerelease", "macro")
     end
-    targetButton:SetAttribute("macrotext", #found > 0 and FarmList.BuildTargetText(found) or nil)
+    local press, release
+    if #found > 0 then press, release = FarmList.BuildTargetText(found) end
+    targetButton:SetAttribute("*macrotext-" .. PRESS, press)
+    targetButton:SetAttribute("macrotext", release)
 end
 
 -- Show the list, or hide it when it's off or there's nothing to farm. Waits

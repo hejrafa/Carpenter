@@ -724,7 +724,7 @@ local farmListBox
 local function ShowFarmListSidebar()
     local key = GetBindingKey and FarmList.BindingName and GetBindingKey(FarmList.BindingName)
     local keyText = key and (GetBindingText and GetBindingText(key) or key) or (L.FARM_LIST_BINDING or "Target Farm Mob")
-    local description = L.FARM_LIST_DESCRIPTION or "Keep what you're {hl}farming{/hl} next to your quests. Click a name, or press {hl}{key}{/hl}, to target the nearest living one and put a skull on it. Outside fights and dungeons, its tooltip names the list.\n\nWrite one mob per line above, and a {hl}#{/hl} line names the list. The {hl}+{/hl} on the list adds your target. Set the key under Key Bindings, Carpenter."
+    local description = L.FARM_LIST_DESCRIPTION or "Keep what you're {hl}farming{/hl} next to your quests. Click a name, or press {hl}{key}{/hl}, to target the nearest living one and put a skull on it.\n\nWrite one mob per line above, and a {hl}#{/hl} line names the list. The {hl}+{/hl} on the list adds your target. The key tries names from the top, as many as fit in two macros. Set the key under Key Bindings, Carpenter."
     description = description:gsub("{key}", function() return keyText end)
     ShowHiddenItemSidebar(FarmList, description, nil)
     if farmListBox and ShowSidebarPanel then ShowSidebarPanel(farmListBox) end

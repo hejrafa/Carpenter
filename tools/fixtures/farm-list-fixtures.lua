@@ -38,9 +38,17 @@ ObjectiveTrackerLineFont = {}
 local inCombat = false
 InCombatLockdown = function() return inCombat end
 SLASH_TARGET_MARKER1 = "/tm"
+-- The game's names for the commands. Macros use the shortest; a list line
+-- reads as /target.
+SLASH_TARGET1, SLASH_TARGET2, SLASH_TARGET3 = "/target", "/tar", "/zielen"
+SLASH_TARGET_EXACT1 = "/targetexact"
+SLASH_CLEARTARGET1 = "/cleartarget"
+SLASH_CLICK1 = "/click"
+-- One press runs no more than 255 bytes of macro text.
+local MACRO_LIMIT = 255
 -- The skull: a secure /click on the button whose raidtarget action sets it.
 -- /tm runs through the chat box's handling, which other addons can taint.
-local MARK_LINE = "/click [@target,harm,nodead] CarpenterFarmSkull"
+local MARK_LINE = "/click CP_FarmSkull"
 local MARK = "\n" .. MARK_LINE
 -- How Farm macros Carpenter made used to set it.
 local OLD_MARK_LINE = "/tm [@target,harm,nodead] !8"
@@ -50,16 +58,65 @@ local CLEAR = CLEAR_LINE .. "\n"
 local CHECK = "[dead][noharm] "
 -- What an earlier Farm macro ended with; the game doesn't run it from a macro.
 local CLICK_LINE = "/click CarpenterFarmTarget"
+-- Macros target with /tar, the shortest name for /target.
+local function Short(line) return (line:gsub("^/target ", "/tar ")) end
 -- A click on a name: the target let go, its name, a corpse let go, the skull.
-local function RowText(line) return "/cleartarget\n" .. line .. "\n" .. CLEAR_LINE .. MARK end
--- The key binding: the target let go, the first name, the rest only while no
--- living enemy is targeted, a corpse let go, the skull.
-local function TargetText(lines)
-    local out = { "/cleartarget" }
+local function RowText(line) return "/cleartarget\n" .. Short(line) .. "\n" .. CLEAR_LINE .. MARK end
+-- The key binding's names: the first, then the rest only while no living
+-- enemy is targeted.
+local function NameLines(lines)
+    local out = {}
     for index, line in ipairs(lines) do
-        out[#out + 1] = index > 1 and line:gsub("^(%S+) ", "%1 " .. CHECK, 1) or line
+        line = Short(line)
+        out[index] = index > 1 and line:gsub("^(%S+) ", "%1 " .. CHECK, 1) or line
     end
-    return table.concat(out, "\n") .. "\n" .. CLEAR_LINE .. MARK
+    return out
+end
+-- The key binding when it all fits in one macro: the target let go, the
+-- names, a corpse let go, the skull.
+local function TargetText(lines)
+    return "/cleartarget\n" .. table.concat(NameLines(lines), "\n") .. "\n" .. CLEAR_LINE .. MARK
+end
+-- The key binding when it doesn't: the press lets go of the target and tries
+-- the first names, the release tries the rest, lets go of a corpse and sets
+-- the skull.
+local function SplitText(lines, pressCount)
+    local press, release = { "/cleartarget" }, {}
+    for index, line in ipairs(NameLines(lines)) do
+        if index <= pressCount then press[#press + 1] = line else release[#release + 1] = line end
+    end
+    release[#release + 1] = CLEAR_LINE
+    release[#release + 1] = MARK_LINE
+    return table.concat(press, "\n"), table.concat(release, "\n")
+end
+-- The game's lookup of a secure button's attribute, as SecureTemplates.lua
+-- describes it: modifiers-name-button, then *name-button, modifiers-name*,
+-- *name*, and the name alone. Ctrl+Shift held makes the prefix "ctrl-shift-".
+local function Modified(button, name, mouseButton, prefix)
+    local suffix = mouseButton == "LeftButton" and "1" or "-" .. mouseButton
+    local attributes = button.attributes
+    return attributes[prefix .. name .. suffix] or attributes["*" .. name .. suffix]
+        or attributes[prefix .. name .. "*"] or attributes["*" .. name .. "*"] or attributes[name]
+end
+-- What a key press and its release run, the way SecureActionButton_OnClick
+-- does for a button with pressAndHoldAction: the press is turned by
+-- downbutton and runs "type", the release runs "typerelease".
+local function KeyRuns(button, prefix)
+    prefix = prefix or ""
+    local pressButton = Modified(button, "downbutton", "LeftButton", prefix) or "LeftButton"
+    local press = Modified(button, "type", pressButton, prefix) == "macro"
+        and Modified(button, "macrotext", pressButton, prefix) or nil
+    local release = Modified(button, "typerelease", "LeftButton", prefix) == "macro"
+        and Modified(button, "macrotext", "LeftButton", prefix) or nil
+    return press, release
+end
+-- Whether the skull button, clicked by /click, sets the skull: an enemy turns
+-- the click into its harmbutton, which needs a type.
+local function SkullAction(button, enemy, prefix)
+    prefix = prefix or ""
+    local mouseButton = enemy and Modified(button, "harmbutton", "LeftButton", prefix) or "LeftButton"
+    return Modified(button, "type", mouseButton, prefix), Modified(button, "unit", mouseButton, prefix),
+        Modified(button, "marker", mouseButton, prefix), Modified(button, "action", mouseButton, prefix)
 end
 
 -- Hidden values: only this sentinel is secret. Like the game's, it errors on
@@ -254,7 +311,7 @@ local function LoadClient()
         end
     end
     function client.targetButton() return client.named("CarpenterFarmTarget") end
-    function client.skullButton() return client.named("CarpenterFarmSkull") end
+    function client.skullButton() return client.named("CP_FarmSkull") end
     function client.shownClickers()
         local shown = {}
         for _, clicker in ipairs(client.clickers()) do
@@ -315,12 +372,29 @@ end
 assertEqual(FarmList.Format(nil, {}), "", "an empty list is empty text")
 
 -- The key binding's macro: every name, the first living one wins.
-assertEqual(FarmList.BuildTargetText(entries), TargetText({
+local shortPress, shortRelease = FarmList.BuildTargetText(entries)
+assertEqual(shortPress, TargetText({
     "/target Stonevault Brawler", "/target Shrike Bat", "/targetexact Stone Steward", "/target Earthen Sculptor",
 }), "the binding lets go of the target, skips corpses, stops at the first living mob and marks it")
+assertEqual(shortRelease, nil, "a short list fits in the press")
+local twice = FarmList.BuildTargetText((select(2, FarmList.Parse("Stone Steward\nShrike Bat\nstone steward"))))
+assertEqual(twice, TargetText({ "/target Stone Steward", "/target Shrike Bat" }), "a name on the list twice is tried once")
+-- A long list: the press and the release each stay within a macro, the
+-- release ends with the skull, and names past both are left to clicks.
 local many = {}
-for index = 1, 60 do many[index] = { name = "Mob " .. index, slash = "/target" } end
-assertTrue(#FarmList.BuildTargetText(many) > 255, "the binding's list has no macro limit")
+for index = 1, 60 do many[index] = { name = "Stonevault Mob " .. index, slash = "/target" } end
+local manyPress, manyRelease = FarmList.BuildTargetText(many)
+assertTrue(#manyPress <= MACRO_LIMIT and #manyRelease <= MACRO_LIMIT, "neither half runs past what the game runs")
+assertTrue(#manyPress > MACRO_LIMIT - 40 and #manyRelease > MACRO_LIMIT - 40, "both halves are filled")
+assertTrue(manyPress:find("^/cleartarget\n/tar Stonevault Mob 1\n/tar %[dead%]%[noharm%] Stonevault Mob 2\n") ~= nil,
+    "the press starts with the top of the list")
+local TAIL = "\n" .. CLEAR_LINE .. MARK
+assertEqual(manyRelease:sub(-#TAIL), TAIL, "the release always ends with the skull")
+assertTrue(not manyPress:find(MARK_LINE, 1, true), "the press doesn't mark yet")
+local lastPress = tonumber(manyPress:match("Stonevault Mob (%d+)$"))
+local firstRelease = tonumber(manyRelease:match("^/tar %[dead%]%[noharm%] Stonevault Mob (%d+)\n"))
+assertEqual(firstRelease, lastPress + 1, "the release goes on where the press stopped")
+assertTrue(not manyRelease:find("Stonevault Mob 60", 1, true), "names past both macros are left out")
 
 -- The seed list, in every language, with every name.
 local seedLocales = { "itIT" }
@@ -367,29 +441,41 @@ assertEqual(FarmList.GetText(), seededText, "the text box shows the list")
 local SEED_COUNT = 7
 local SEED_LINES = {}
 for index, mob in ipairs(FarmList.SeedMobs.enUS) do SEED_LINES[index] = "/target " .. mob end
+-- The seven seed mobs don't fit in one macro: six go with the press, the
+-- seventh with the release.
+local SEED_PRESS, SEED_RELEASE = SplitText(SEED_LINES, 6)
+assertTrue(#SEED_PRESS <= MACRO_LIMIT and #SEED_RELEASE <= MACRO_LIMIT and #TargetText(SEED_LINES) > MACRO_LIMIT,
+    "the seed needs both macros")
 
 -- The key binding presses a hidden button that runs the whole list.
 assertEqual(FarmList.BindingName, "CLICK CarpenterFarmTarget:LeftButton", "the binding clicks the list's button")
 local binding = assert(classic.targetButton(), "the list needs a button for the binding")
 assertEqual(_G.CarpenterFarmTarget, binding, "a binding finds its button by name")
 assertTrue(binding.parent == nil and binding.template == "SecureActionButtonTemplate", "a secure button of its own")
-assertEqual(binding.attributes.type, "macro", "the binding runs a macro")
-assertEqual(binding.attributes.macrotext, TargetText(SEED_LINES), "the binding runs the whole list")
+assertTrue(binding.attributes.type == "macro" and binding.attributes.typerelease == "macro", "the binding runs macros")
+assertEqual(binding.attributes.pressAndHoldAction, true, "the key's press and its release each run one")
 assertTrue(binding.clicks and binding.clicks[1] == "AnyUp" and binding.clicks[2] == "AnyDown",
-    "the binding answers the key's press or release")
-assertEqual(binding.attributes.useOnKeyDown, nil, "the binding follows the game's key down setting, like action buttons")
+    "the binding hears the key's press and release")
+for _, prefix in ipairs({ "", "ctrl-shift-", "alt-" }) do
+    local press, release = KeyRuns(binding, prefix)
+    assertEqual(press, SEED_PRESS, "the press runs the top of the list, modifiers '" .. prefix .. "'")
+    assertEqual(release, SEED_RELEASE, "the release runs the rest and the skull, modifiers '" .. prefix .. "'")
+end
 
 -- The skull: the mark line clicks a secure button that sets it.
 local skull = assert(classic.skullButton(), "the mark line needs its button")
-assertEqual(_G.CarpenterFarmSkull, skull, "/click finds the button by name")
+assertEqual(_G.CP_FarmSkull, skull, "/click finds the button by name")
 assertTrue(skull.parent == nil and skull.template == "SecureActionButtonTemplate", "a secure button of its own")
-assertEqual(skull.attributes.type, "raidtarget", "it marks through the secure raidtarget action")
-assertEqual(skull.attributes.unit, "target", "on your target")
-assertEqual(skull.attributes.marker, 8, "with the skull")
-assertEqual(skull.attributes.action, "set", "and never takes a skull off")
+for _, prefix in ipairs({ "", "ctrl-shift-", "shift-" }) do
+    local actionType, unit, marker, action = SkullAction(skull, true, prefix)
+    assertEqual(actionType, "raidtarget", "it marks an enemy through the secure raidtarget action, modifiers '" .. prefix .. "'")
+    assertTrue(unit == "target" and marker == 8 and action == "set",
+        "your target, with the skull, never taking one off, modifiers '" .. prefix .. "'")
+    assertEqual((SkullAction(skull, false, prefix)), nil, "anything but an enemy gets nothing, modifiers '" .. prefix .. "'")
+end
 assertTrue(skull.attributes.useOnKeyDown == false and skull.clicks and skull.clicks[1] == "AnyUp",
     "/click presses it with a release, so it acts on that")
-assertTrue(not binding.attributes.macrotext:find("/tm", 1, true), "no /tm, which other addons can taint")
+assertTrue(not (SEED_PRESS .. SEED_RELEASE):find("/tm", 1, true), "no /tm, which other addons can taint")
 
 local list = assert(FarmList.GetFrame(), "checking the list should bring it up")
 assertTrue(list.shown and list.parent == UIParent, "the list should show on its own")
@@ -528,13 +614,14 @@ assertEqual(#classic.shownClickers(), 2, "buttons for removed mobs hide")
 assertEqual(rows[2].Text.text, "Jadefire Felsworn", "rows follow the text")
 assertEqual(clickers[2].attributes.macrotext, RowText("/target Jadefire Felsworn"),
     "a click targets its name whatever conditions its line had")
-assertEqual(binding.attributes.macrotext, TargetText({ "/target Jadefire Rogue", "/target Jadefire Felsworn" }),
+assertEqual(KeyRuns(binding), TargetText({ "/target Jadefire Rogue", "/target Jadefire Felsworn" }),
     "the binding follows the text")
+assertEqual(select(2, KeyRuns(binding)), nil, "and a short list leaves the release nothing")
 
 -- Unchecking keeps the text for next time, and checking brings it back as it was.
 FarmList.SetEnabled(false)
 assertTrue(not list.shown and #classic.shownClickers() == 0, "an unchecked list hides with its buttons")
-assertEqual(binding.attributes.macrotext, nil, "the binding does nothing while the list is off")
+assertTrue(KeyRuns(binding) == nil and select(2, KeyRuns(binding)) == nil, "the binding does nothing while the list is off")
 assertTrue(CarpenterDB.farmList.enabled == false and CarpenterDB.farmList.text:find("Felcloth", 1, true) ~= nil,
     "the text is kept")
 FarmList.SetEnabled(true)
@@ -554,7 +641,7 @@ assertEqual(FarmList.GetTooltipLine("Fel Jadefire"), nil, "a name only matches f
 
 FarmList.SetText("")
 assertTrue(not list.shown and #classic.shownClickers() == 0, "an empty list hides")
-assertEqual(binding.attributes.macrotext, nil, "and the binding does nothing")
+assertTrue(KeyRuns(binding) == nil and select(2, KeyRuns(binding)) == nil, "and the binding does nothing")
 FarmList.SetText("Jadefire Rogue")
 assertTrue(list.shown, "a name brings it back")
 
@@ -604,13 +691,13 @@ targetChanged(nil)
 inCombat = true
 FarmList.SetText("#Runecloth\nWinterfall Shaman")
 assertEqual(list.Header.Text.text, "Farming", "the list can't change in combat")
-assertEqual(binding.attributes.macrotext, TargetText({ "/target Jadefire Rogue" }), "nor the binding")
+assertEqual(KeyRuns(binding), TargetText({ "/target Jadefire Rogue" }), "nor the binding")
 assertTrue(Carpenter.AfterCombatQueue.FarmList ~= nil, "the list should catch up after combat")
 inCombat = false
 Carpenter:RunAfterCombatQueue()
 assertEqual(list.Header.Text.text, "Runecloth", "the list catches up after combat")
 assertEqual(clickers[1].attributes.macrotext, RowText("/target Winterfall Shaman"), "buttons catch up after combat")
-assertEqual(binding.attributes.macrotext, TargetText({ "/target Winterfall Shaman" }), "the binding catches up after combat")
+assertEqual(KeyRuns(binding), TargetText({ "/target Winterfall Shaman" }), "the binding catches up after combat")
 
 -- Collapse, like the tracker's minimize button, only out of combat.
 local minimize = assert(list.Header.MinimizeButton, "the header needs the tracker's minimize button")
@@ -715,7 +802,8 @@ for _, case in ipairs(imported) do
     assertEqual(saved.text, seededText, "a Farm macro " .. case[1] .. " keeps its title and names")
     assertEqual(macroNames(), "Dance,Fish", "a Farm macro " .. case[1] .. " goes, and only it")
     assertTrue(client.FarmList.GetFrame() and client.FarmList.GetFrame().shown, "the list shows right away")
-    assertEqual(client.targetButton().attributes.macrotext, TargetText(SEED_LINES), "and the binding runs it")
+    local press, release = KeyRuns(client.targetButton())
+    assertTrue(press == SEED_PRESS and release == SEED_RELEASE, "and the binding runs it")
 end
 
 -- One you wrote other lines into becomes the list and stays.
@@ -811,8 +899,9 @@ postCalls[1].callback(GameTooltip)
 assertEqual(#tooltipLines, 0, "a hidden name on a unit frame's tooltip gets nothing")
 ClearTooltip()
 assertEqual(retail.clickers()[5].attributes.macrotext, RowText("/target Stonevault Geomancer"), "a click targets and marks with a skull")
-assertEqual(retail.targetButton().attributes.macrotext, TargetText(SEED_LINES), "the binding runs the whole list")
-assertEqual(retail.skullButton().attributes.type, "raidtarget", "the skull goes through the secure action here too")
+local retailPress, retailRelease = KeyRuns(retail.targetButton(), "ctrl-shift-")
+assertTrue(retailPress == SEED_PRESS and retailRelease == SEED_RELEASE, "the binding runs the whole list")
+assertEqual((SkullAction(retail.skullButton(), true, "ctrl-shift-")), "raidtarget", "the skull goes through the secure action here too")
 local sectionAdd = assert(section.Header.AddButton, "the tracker's header gets the + too")
 assertEqual(sectionAdd.points[1][2], section.Header.MinimizeButton, "the + sits next to the minimize button")
 targetName, players.target = "Kobold Tunneler", false
