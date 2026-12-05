@@ -159,6 +159,9 @@ function Widget:GetRect()
     end
 end
 function Widget:GetLeft() return self.left end
+function Widget:GetWidth() return self.width end
+function Widget:GetHeight() return self.height end
+function Widget:GetScale() return 1 end
 function Widget:GetEffectiveScale() return 1 end
 function Widget:GetFrameStrata() return self.strata end
 function Widget:SetFrameStrata(strata) self.strata = strata end
@@ -636,6 +639,50 @@ tracker.GetFrameStrata = function() return SECRET end
 retail.tick()
 assertTrue(section.parent == UIParent and section.strata == "LOW", "a hidden tracker strata falls back to LOW")
 tracker.GetFrameStrata = nil
+tracker.shown = true
+retail.tick()
+assertEqual(section.parent, tracker, "the section goes back in the tracker")
+
+-- In the column the game stacks below the minimap, the section takes the spot
+-- the tracker would show in, not the one a hidden tracker kept from login.
+local column = NewWidget("Frame")
+local widgetBar = NewWidget("Frame", column)
+widgetBar.layoutIndex, widgetBar.height, widgetBar.shown = 1, 40, false
+local durability = NewWidget("Frame", column)
+durability.layoutIndex, durability.height = 9, 75
+local belowTracker = NewWidget("Frame", column)
+belowTracker.layoutIndex, belowTracker.height = 500, 30
+column.spacing = 10
+column.GetChildren = function() return widgetBar, durability, tracker, belowTracker end
+tracker.layoutParent, tracker.parent = column, column
+tracker.layoutIndex, tracker.topPadding, tracker.width = 50, 15, 260
+tracker.IsInDefaultPosition = function() return true end
+tracker.shown = false
+retail.tick()
+anchor = section.points[1]
+assertTrue(anchor[1] == "TOPLEFT" and anchor[2] == column and anchor[3] == "TOPRIGHT",
+    "with the tracker hidden, the section hangs off the column, not the tracker's old spot")
+assertEqual(anchor[4], -260, "the section lines up with the tracker's left edge")
+assertEqual(anchor[5], -(75 + 10 + 15 + 38), "the section starts below the frames above the tracker")
+durability.shown = false
+retail.tick()
+assertEqual(section.points[1][5], -(15 + 38), "the section moves up when a frame above the tracker goes")
+durability.shown = true
+durability.GetHeight = function() return SECRET end
+retail.tick()
+assertEqual(section.points[1][2], tracker, "a frame above it that can't be measured leaves the section on the tracker")
+durability.GetHeight = nil
+retail.tick()
+assertEqual(section.points[1][2], column, "and it goes back to the column once it can")
+durability.IsShown = function() return SECRET end
+retail.tick()
+assertEqual(section.points[1][2], tracker, "so does a frame above it whose shown state is hidden")
+durability.IsShown = nil
+retail.tick()
+tracker.IsInDefaultPosition = function() return false end
+retail.tick()
+assertEqual(section.points[1][2], tracker, "a tracker moved in Edit Mode keeps the section on it")
+tracker.IsInDefaultPosition = function() return true end
 tracker.shown = true
 retail.tick()
 assertEqual(section.parent, tracker, "the section goes back in the tracker")

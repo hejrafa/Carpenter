@@ -344,6 +344,52 @@ local function GetBackgroundInset(tracker)
     return 30 -- Blizzard_ObjectiveTrackerContainer.xml
 end
 
+-- A frame's height and padding as the right-hand column counts them. A
+-- column inside the column pads itself.
+local function GetColumnSpan(child)
+    local height = ReadableNumber(child:GetHeight())
+    local scale = ReadableNumber(child:GetScale())
+    if not height or not scale then return nil end
+    local padding = (child.topPadding or 0) + (child.bottomPadding or 0)
+    if child.IsLayoutFrame and child:IsLayoutFrame() and not child:IgnoreLayoutIndex() then padding = 0 end
+    return height * scale + padding
+end
+
+-- Where the tracker's first section would start if the tracker showed, from
+-- the top right of the column the game stacks it in below the minimap. A
+-- hidden tracker keeps the place it last had: at login that is below frames,
+-- like the durability figure, that have gone since. Nil when the tracker isn't
+-- in that column or a frame above it can't be measured.
+local function GetTrackerSlot(tracker)
+    local column = tracker.layoutParent
+    if not column or tracker:GetParent() ~= column or ReadableBool(tracker.IsInDefaultPosition, tracker) ~= true then
+        return nil
+    end
+    local index = tracker.layoutIndex
+    if type(index) ~= "number" then return nil end
+
+    local top = column.topPadding or 0
+    local spacing = column.spacing or 0
+    for _, child in ipairs({ column:GetChildren() }) do
+        local childIndex = child.layoutIndex
+        if child ~= tracker and type(childIndex) == "number" and childIndex < index and not child.ignoreInLayout then
+            local shown = Shows(child, "IsShown")
+            if shown == nil then return nil end
+            if shown or child.includeAsLayoutChildWhenHidden then
+                local span = GetColumnSpan(child)
+                if not span then return nil end
+                top = top + span + spacing
+            end
+        end
+    end
+
+    local scale = ReadableNumber(tracker:GetScale()) or 1
+    local width = ReadableNumber(tracker:GetWidth()) or FRAME_WIDTH
+    local right = (column.rightPadding or 0) + (tracker.rightPadding or 0)
+    top = top + (tracker.topPadding or 0) + (tracker.topModulePadding or 0) * scale
+    return column, -(right + width * scale), -top
+end
+
 -- In the tracker, the list sits where its next section would: below the last
 -- one, which the tracker's background ends at. Anchored there, it follows the
 -- tracker by itself, in combat too, and nothing here touches the tracker.
@@ -351,12 +397,19 @@ local function Place()
     local tracker = inTracker and GetModuleTracker()
     if not tracker or #entries == 0 then return end
 
-    local where = "collapsed"
+    local where, column, x, y = "collapsed"
     if not tracker:IsCollapsed() then
         -- Until the game says whether the tracker shows, the list stays put.
         local shown = Shows(tracker, "IsShown")
         if shown == nil then return end
-        where = shown and "tracker" or "alone"
+        if shown then
+            where = "tracker"
+        else
+            -- Frames above the tracker come and go, so the spot is part of
+            -- the placement.
+            column, x, y = GetTrackerSlot(tracker)
+            where = column and string.format("alone:%.1f:%.1f", x, y) or "alone"
+        end
     end
     if where == placement then return end
     placement = where
@@ -373,9 +426,14 @@ local function Place()
         local spacing = (tracker.bottomModulePadding or 10) - (tracker.moduleSpacing or 10)
         list:SetPoint("TOPLEFT", tracker.NineSlice, "BOTTOMLEFT", GetBackgroundInset(tracker), spacing)
     else
-        -- With nothing else to track, the tracker hides; the list takes its top.
+        -- With nothing else to track, the tracker hides; the list takes the
+        -- top of its first section.
         list:SetParent(UIParent)
-        list:SetPoint("TOPLEFT", tracker, "TOPLEFT", 0, -(tracker.topModulePadding or 0))
+        if column then
+            list:SetPoint("TOPLEFT", column, "TOPRIGHT", x, y)
+        else
+            list:SetPoint("TOPLEFT", tracker, "TOPLEFT", 0, -(tracker.topModulePadding or 0))
+        end
     end
     -- The tracker's strata wherever the list sits, so windows stay above it.
     -- After the new parent, which hands down its own.
