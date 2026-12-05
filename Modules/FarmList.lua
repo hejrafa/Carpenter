@@ -3,7 +3,7 @@
 -- what you're farming, one /tar line per mob, and a list shows their names in
 -- the quest tracker, below its last section. Click a name to target the
 -- nearest one and put a skull on it; press the macro to do that for the first
--- name with a living mob near. Corpses never keep the target or get the skull.
+-- name with a living mob near. Corpses never get the skull.
 -- Their tooltips say what you farm them for where the game lets addons read
 -- mob names: on Retail and Forever, not in fights or dungeons. Edit the macro
 -- to farm something else, and a "#" line names the list. The list shows while
@@ -49,18 +49,17 @@ local TARGET_COMMANDS = { tar = true, target = true, targetexact = true }
 local SKULL = 8
 local MARK_COMMAND = (SLASH_TARGET_MARKER1 or "/tm") .. " [@target,harm,nodead] !" .. SKULL
 -- /tar takes the nearest mob with the name, a corpse too, and keeps a target
--- that already has the name. So a dead target is let go before a /tar, and
--- after it, so a corpse is never what's left.
-local CLEAR_DEAD_COMMAND = (SLASH_CLEARTARGET1 or "/cleartarget") .. " [dead]"
+-- that already has the name. So the target is let go first.
+local CLEAR_COMMAND = SLASH_CLEARTARGET1 or "/cleartarget"
+local CLEAR_DEAD_COMMAND = CLEAR_COMMAND .. " [dead]"
 -- Macro conditions test the target you have, not the one /tar finds. After
 -- the first name, a /tar only runs while that target is dead or no enemy, so
--- the first name whose nearest mob lives wins. Plain /tar lines would end on
--- the last name found, a corpse too.
+-- the first name whose nearest mob lives wins. Plain /tar lines end on the
+-- last name found, a corpse too. The game won't let a macro run another
+-- macro, through /click either, so these lines are the Farm macro's own.
 local UNLESS_FOUND = "[dead][noharm]"
--- Those lines don't fit in a macro, so the Farm macro ends by clicking a
--- button that runs them.
-local TARGET_BUTTON_NAME = "CarpenterFarmTarget"
-local CLICK_COMMAND = (SLASH_CLICK1 or "/click") .. " " .. TARGET_BUTTON_NAME
+-- An earlier Farm macro clicked this button.
+local CLICK_COMMAND = (SLASH_CLICK1 or "/click") .. " CarpenterFarmTarget"
 local SKULL_ICON = "|TInterface\\TargetingFrame\\UI-RaidTargetingIcon_" .. SKULL .. ":0|t"
 
 -- Tracker look, from Blizzard_ObjectiveTracker: module header, block indent,
@@ -132,12 +131,13 @@ if C_Item and C_Item.RequestLoadItemDataByID then
     pcall(C_Item.RequestLoadItemDataByID, SEED_ITEM_ID)
 end
 
--- The body a new Farm macro starts with: a /tar line per mob, as many as fit
--- in a macro, and the click that runs them so corpses are skipped. Then the
+-- The body a new Farm macro starts with: it lets go of the target, has a /tar
+-- line per mob, as many as fit in a macro, and ends with the skull. Then the
 -- seed item's name as its title, when the game knows it and there's room.
 -- Older Carpenters made other bodies, and "format" builds those, to tell an
 -- untouched old macro from your edits: "first" had only the mobs and the
--- title, and "skull" let go of a dead target and set the skull itself.
+-- title, "skull" let go of a dead target and ended with the skull, and
+-- "click" ended with a click the game doesn't run from a macro.
 function FarmList.BuildSeedBody(locale, itemName, format)
     locale = locale or (GetLocale and GetLocale()) or "enUS"
     local mobs = SEED_MOBS[locale] or SEED_MOBS.enUS
@@ -153,15 +153,17 @@ function FarmList.BuildSeedBody(locale, itemName, format)
         if first then table.insert(lines, 1, line) else lines[#lines + 1] = line end
     end
 
-    local last = CLICK_COMMAND
+    local last, check = MARK_COMMAND, UNLESS_FOUND .. " "
+    if format then check = "" end
     if format == "first" then
         last = nil
-    elseif format == "skull" then
-        last = MARK_COMMAND
+    elseif format == "click" then
+        last = CLICK_COMMAND
     end
+    if not format then Add(CLEAR_COMMAND) end
     local room = last and #last + 1 or 0
-    for _, mob in ipairs(mobs) do
-        local line = "/tar " .. mob
+    for index, mob in ipairs(mobs) do
+        local line = "/tar " .. (index > 1 and check or "") .. mob
         if not Fits(line, room) then break end
         Add(line)
     end
@@ -178,7 +180,7 @@ function FarmList.BuildSeedBody(locale, itemName, format)
     return table.concat(lines, "\n")
 end
 
-local OLD_SEED_FORMATS = { "first", "skull" }
+local OLD_SEED_FORMATS = { "first", "skull", "click" }
 
 local function IsOldSeed(body, title)
     for locale in pairs(SEED_MOBS) do
@@ -223,23 +225,11 @@ FarmList.Macros = {
 }
 FarmList.MacroName = MACRO_NAME
 
--- What the Farm macro's click runs: every name on the list in order, each
--- only while no living enemy is targeted yet, then the skull.
-function FarmList.BuildTargetText(found)
-    local lines = { CLEAR_DEAD_COMMAND }
-    for index, entry in ipairs(found) do
-        local check = index > 1 and UNLESS_FOUND .. " " or ""
-        lines[#lines + 1] = entry.slash .. " " .. check .. entry.name
-    end
-    lines[#lines + 1] = CLEAR_DEAD_COMMAND
-    lines[#lines + 1] = MARK_COMMAND
-    return table.concat(lines, "\n")
-end
-
--- What a click on a name runs: the macro's own line for it, with a corpse
--- let go on both sides, then the skull.
+-- What a click on a name runs: the nearest mob with that name, never a
+-- corpse, and the skull. Without the macro's conditions, which would test
+-- the target you had.
 local function BuildClickText(entry)
-    return table.concat({ CLEAR_DEAD_COMMAND, entry.command, CLEAR_DEAD_COMMAND, MARK_COMMAND }, "\n")
+    return table.concat({ CLEAR_COMMAND, entry.slash .. " " .. entry.name, CLEAR_DEAD_COMMAND, MARK_COMMAND }, "\n")
 end
 
 local function ReadMacroBody()
@@ -289,7 +279,6 @@ end
 local list
 local rows = {}
 local clickers = {}
-local targetButton
 local entries = {}
 local listTitle
 local collapsed = false
@@ -701,20 +690,6 @@ local function CreateList()
     if not inTracker then MakeMovable() end
 end
 
--- The button the Farm macro clicks. It's never shown: /click presses it
--- wherever it is, also in combat.
-local function SetTargetText(found)
-    if not targetButton then
-        if #found == 0 then return end
-        targetButton = CreateFrame("Button", TARGET_BUTTON_NAME, nil, "SecureActionButtonTemplate")
-        -- /click presses with the left button, on the way up.
-        targetButton:RegisterForClicks("LeftButtonUp")
-        targetButton:SetAttribute("useOnKeyDown", false)
-        targetButton:SetAttribute("type", "macro")
-    end
-    targetButton:SetAttribute("macrotext", #found > 0 and FarmList.BuildTargetText(found) or nil)
-end
-
 -- Read the macro and show its list, or hide the list when there's nothing to
 -- farm. Waits for the end of combat, where the buttons can't change.
 function FarmList.Refresh()
@@ -729,7 +704,6 @@ function FarmList.Refresh()
     local title, found = FarmList.Parse(body)
     entries = found
     listTitle = title
-    SetTargetText(found)
     if #found == 0 then
         if list then
             list:Hide()

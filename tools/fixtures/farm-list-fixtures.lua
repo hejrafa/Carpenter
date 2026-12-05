@@ -36,24 +36,16 @@ ObjectiveTrackerLineFont = {}
 
 local inCombat = false
 InCombatLockdown = function() return inCombat end
-local unpack = unpack or table.unpack
 SLASH_TARGET_MARKER1 = "/tm"
 local MARK_LINE = "/tm [@target,harm,nodead] !8"
 local MARK = "\n" .. MARK_LINE
 local CLEAR_LINE = "/cleartarget [dead]"
 local CLEAR = CLEAR_LINE .. "\n"
+local CHECK = "[dead][noharm] "
+-- What an earlier Farm macro ended with; the game doesn't run it from a macro.
 local CLICK_LINE = "/click CarpenterFarmTarget"
--- A click on a name: its own line, a corpse let go on both sides, then the skull.
-local function RowText(line) return CLEAR .. line .. "\n" .. CLEAR_LINE .. MARK end
--- The Farm macro's click: the first name, the rest only until a living enemy
--- is found, a corpse let go on both sides, then the skull.
-local function TargetText(...)
-    local lines = { CLEAR_LINE }
-    for index, line in ipairs({ ... }) do
-        lines[#lines + 1] = index == 1 and line or line:gsub("^(/%a+) ", "%1 [dead][noharm] ")
-    end
-    return table.concat(lines, "\n") .. "\n" .. CLEAR_LINE .. MARK
-end
+-- A click on a name: the target let go, its name, a corpse let go, the skull.
+local function RowText(line) return "/cleartarget\n" .. line .. "\n" .. CLEAR_LINE .. MARK end
 
 -- Hidden values: only this sentinel is secret. Like the game's, it errors on
 -- math, length, joining, ordering, indexing and method calls. Plain Lua can't
@@ -234,19 +226,13 @@ local function LoadClient()
     assertTrue(client.watcher ~= nil, "the list needs a watcher to keep its buttons in place")
     function client.fire(event) client.events.scripts.OnEvent(client.events, event) end
     function client.tick() client.watcher.scripts.OnUpdate(client.watcher, 0.2) end
-    -- The secure buttons over the names, in row order, and the ones you can
-    -- click. The one the macro clicks has a name.
+    -- The secure buttons, in row order, and the ones you can click.
     function client.clickers()
         local list = {}
         for _, widget in ipairs(created) do
-            if widget.template == "SecureActionButtonTemplate" and not widget.name then list[#list + 1] = widget end
+            if widget.template == "SecureActionButtonTemplate" then list[#list + 1] = widget end
         end
         return list
-    end
-    function client.targetButton()
-        for _, widget in ipairs(created) do
-            if widget.name == "CarpenterFarmTarget" then return widget end
-        end
     end
     function client.shownClickers()
         local shown = {}
@@ -300,25 +286,31 @@ for _, code in ipairs(seedLocales) do
         local body = FarmList.BuildSeedBody(code, name)
         assertTrue(#body <= 255, code .. " seed must fit in a macro (" .. #body .. " bytes)")
         local seedTitle, seeded = FarmList.Parse(body)
-        -- Every mob and the click first, then the title.
-        local tarLines = {}
-        for _, mob in ipairs(mobs) do tarLines[#tarLines + 1] = "/tar " .. mob end
-        local core = #table.concat(tarLines, "\n") + 1 + #CLICK_LINE
-        local roomForTitle = name ~= "" and core + #name + 2 <= 255
-        assertEqual(seedTitle, roomForTitle and name or nil, code .. " seed title")
-        assertEqual(body:sub(-#CLICK_LINE - 1), "\n" .. CLICK_LINE, code .. " seed ends with the click that skips corpses")
-        assertTrue(not body:find(MARK_LINE, 1, true) and not body:find(CLEAR_LINE, 1, true), code .. " seed leaves corpses and the skull to the click")
-        assertEqual(#seeded, #mobs, code .. " seed should list every mob")
+        -- As many mobs as fit with the skull, in order, then the title. After
+        -- the first, each mob only while no living enemy is targeted.
+        local lines = { "/cleartarget" }
+        local fits = 0
         for index, mob in ipairs(mobs) do
-            assertEqual(seeded[index].name, mob, code .. " seed mob " .. index)
+            lines[#lines + 1] = "/tar " .. (index > 1 and CHECK or "") .. mob
+            if #table.concat(lines, "\n") + 1 + #MARK_LINE > 255 then break end
+            fits = index
+        end
+        local core = table.concat(lines, "\n", 1, fits + 1) .. MARK
+        assertTrue(fits >= 4, code .. " seed should fit at least four mobs (" .. fits .. ")")
+        local roomForTitle = name ~= "" and #core + #name + 2 <= 255
+        assertEqual(seedTitle, roomForTitle and name or nil, code .. " seed title")
+        assertEqual(body, roomForTitle and "#" .. name .. "\n" .. core or core, code .. " seed lets go of the target, skips corpses and marks a living mob")
+        assertEqual(#seeded, fits, code .. " seed lists the mobs that fit")
+        for index = 1, fits do
+            assertEqual(seeded[index].name, mobs[index], code .. " seed mob " .. index)
         end
     end
 end
--- Long names leave room for the click: a mob that would crowd it out is left off.
+-- Long names leave room for the skull: a mob that would crowd it out is left off.
 FarmList.SeedMobs.xxXX = { string.rep("a", 120), string.rep("b", 120) }
 local crowded = FarmList.BuildSeedBody("xxXX", "")
 FarmList.SeedMobs.xxXX = nil
-assertEqual(crowded, "/tar " .. string.rep("a", 120) .. "\n" .. CLICK_LINE, "the click always fits")
+assertEqual(crowded, "/cleartarget\n/tar " .. string.rep("a", 120) .. MARK, "the skull line always fits")
 assertEqual(FarmList.BuildSeedBody("itIT", ""), FarmList.BuildSeedBody("enUS", ""), "Italian falls back to English names")
 assertEqual(FarmList.BuildSeedBody("esMX", ""), FarmList.BuildSeedBody("esES", ""), "Latin American Spanish uses the Spanish names")
 assertEqual(FarmList.BuildSeedBody("enUS", "Ginn-su Sword"), "#Ginn-su Sword\n" .. FarmList.BuildSeedBody("enUS", ""), "the title goes on top")
@@ -337,35 +329,36 @@ assertTrue(#macro.name <= 16 and type(macro.icon) == "number", "macro name and i
 local ok, result = RPMacros.Install(macro)
 assertTrue(ok and result == "created", "checking the row should create the macro")
 assertEqual(macros[1].body, FarmList.BuildSeedBody("enUS", "Ginn-su Sword"), "a new macro starts with the seed list")
+assertEqual(macros[1].body, table.concat({
+    "#Ginn-su Sword", "/cleartarget",
+    "/tar Stonevault Brawler",
+    "/tar [dead][noharm] Stonevault Mauler",
+    "/tar [dead][noharm] Shadowforge Geologist",
+    "/tar [dead][noharm] Earthen Sculptor",
+    "/tar [dead][noharm] Stonevault Geomancer",
+    MARK_LINE,
+}, "\n"), "the seed stops at the first living mob and marks it with the skull")
+local SEED_COUNT = 5
+
+-- Farm macros older Carpenters made, still as they were made, get the new
+-- lines; one you've edited stays as you wrote it.
 local SEED_TARS = {
     "/tar Stonevault Brawler", "/tar Stonevault Mauler", "/tar Shadowforge Geologist", "/tar Earthen Sculptor",
     "/tar Stonevault Geomancer", "/tar Stone Steward", "/tar Shrike Bat",
 }
-assertEqual(macros[1].body, "#Ginn-su Sword\n" .. table.concat(SEED_TARS, "\n") .. "\n" .. CLICK_LINE,
-    "the seed lists the mobs and clicks the button that skips corpses")
-fire("UPDATE_MACROS")
-local targetButton = assert(classic.targetButton(), "the macro needs its button")
-assertEqual(_G.CarpenterFarmTarget, targetButton, "/click finds the button by its name")
-assertEqual(targetButton.parent, nil, "the button is never on screen")
-assertEqual(targetButton.attributes.type, "macro", "the button runs a macro")
-assertEqual(targetButton.attributes.useOnKeyDown, false, "the button answers /click, which presses on the way up")
-assertEqual(targetButton.clicks and targetButton.clicks[1], "LeftButtonUp", "the button takes /click's left button")
-assertEqual(targetButton.attributes.macrotext, TargetText(unpack(SEED_TARS)),
-    "the button stops at the first living mob and never ends on a corpse")
-
--- Farm macros older Carpenters made, still as they were made, get the new
--- lines; one you've edited stays as you wrote it.
+assertEqual(FarmList.BuildSeedBody("enUS", "Ginn-su Sword", "click"),
+    "#Ginn-su Sword\n" .. table.concat(SEED_TARS, "\n") .. "\n" .. CLICK_LINE, "the macro with the click, as it was made")
 assertEqual(FarmList.BuildSeedBody("enUS", "Ginn-su Sword", "skull"),
     "#Ginn-su Sword\n" .. CLEAR .. table.concat(SEED_TARS, "\n") .. MARK, "the macro with the skull, as it was made")
 assertEqual(FarmList.BuildSeedBody("enUS", "Ginn-su Sword", "first"),
     "#Ginn-su Sword\n" .. table.concat(SEED_TARS, "\n"), "the first macro, as it was made")
 local seeded = macros[1].body
-for _, format in ipairs({ "first", "skull" }) do
+for _, format in ipairs({ "first", "skull", "click" }) do
     for _, old in ipairs({ { "enUS", "Ginn-su Sword" }, { "enUS", "" }, { "ruRU", "" }, { "deDE", "Ginn-su-Schwert" } }) do
         macros[1].body = FarmList.BuildSeedBody(old[1], old[2], format)
         local before = edits
         fire("UPDATE_MACROS")
-        assertEqual(macros[1].body, FarmList.BuildSeedBody(old[1], old[2]), old[1] .. " " .. format .. " Farm macro gets the click")
+        assertEqual(macros[1].body, FarmList.BuildSeedBody(old[1], old[2]), old[1] .. " " .. format .. " Farm macro gets the new lines")
         assertEqual(edits, before + 1, old[1] .. " " .. format .. " Farm macro is edited once")
         assertEqual(macros[1].name, "Farm", "the upgrade keeps the macro's name")
         fire("UPDATE_MACROS")
@@ -402,7 +395,7 @@ local function rowsShown()
     return shown
 end
 local rows = rowsShown()
-assertEqual(#rows, 7, "one row per mob")
+assertEqual(#rows, SEED_COUNT, "one row per mob")
 local clickers = classic.clickers()
 for index, row in ipairs(rows) do
     local mob = FarmList.SeedMobs.enUS[index]
@@ -415,7 +408,7 @@ for index, row in ipairs(rows) do
     assertEqual(clicker.attributes.useOnKeyDown, false, "row " .. index .. " targets once, on mouse up")
     assertEqual(clicker.clicks and clicker.clicks[1], "LeftButtonUp", "row " .. index .. " answers left clicks")
 end
-assertEqual(list.height, 26 + 10 + 7 * 12 + 6 * 4, "the list is as tall as the tracker would draw it")
+assertEqual(list.height, 26 + 10 + SEED_COUNT * 12 + (SEED_COUNT - 1) * 4, "the list is as tall as the tracker would draw it")
 
 -- Tooltips: a mob on the list says what you farm it for.
 local onTooltipSetUnit = assert(GameTooltip.hooks.OnTooltipSetUnit, "tooltips need a hook on clients without tooltip data")
@@ -460,7 +453,7 @@ ClearTooltip()
 assertEqual(#classic.shownClickers(), 0, "no buttons before the list has a place")
 list.rect = { 800, 400, 260, 150 }
 tick()
-assertEqual(#classic.shownClickers(), 7, "a button over every name")
+assertEqual(#classic.shownClickers(), SEED_COUNT, "a button over every name")
 local first = clickers[1]
 assertEqual(first.points[1][1], "BOTTOMLEFT", "buttons hang off UIParent")
 assertTrue(first.points[1][2] == UIParent and first.points[1][4] == 820 and first.points[1][5] == 400,
@@ -488,7 +481,7 @@ list.GetFrameStrata, list.GetFrameLevel = nil, nil
 local stringHeight = Widget.GetStringHeight
 Widget.GetStringHeight = function() return SECRET end
 tick()
-assertEqual(list.height, 26 + 10 + 7 * 12 + 6 * 4, "hidden text heights lay out as one line each")
+assertEqual(list.height, 26 + 10 + SEED_COUNT * 12 + (SEED_COUNT - 1) * 4, "hidden text heights lay out as one line each")
 tick()
 Widget.GetStringHeight = stringHeight
 tick()
@@ -509,7 +502,7 @@ for _, read in ipairs(hiddenReads) do
     tick()
     target[method] = original
     tick()
-    assertEqual(#classic.shownClickers(), 7, "the buttons come back once it shows " .. what)
+    assertEqual(#classic.shownClickers(), SEED_COUNT, "the buttons come back once it shows " .. what)
 end
 
 -- Your edits: a new list, fewer mobs, and checking the row again keeps them.
@@ -520,9 +513,8 @@ assertEqual(list.Header.Text.text, "Felcloth", "the header follows the macro")
 assertEqual(#rows, 2, "rows for removed mobs hide")
 assertEqual(#classic.shownClickers(), 2, "buttons for removed mobs hide")
 assertEqual(rows[2].Text.text, "Jadefire Felsworn", "rows follow the macro")
-assertEqual(clickers[2].attributes.macrotext, RowText("/tar [nodead] Jadefire Felsworn"), "rows keep the macro's conditions")
-assertEqual(targetButton.attributes.macrotext, TargetText("/tar Jadefire Rogue", "/tar Jadefire Felsworn"),
-    "the macro's click follows the list, with its own check on each name")
+assertEqual(clickers[2].attributes.macrotext, RowText("/tar Jadefire Felsworn"),
+    "a click targets its name whatever the macro's conditions, which test the target you had")
 ok, result = RPMacros.Install(macro)
 assertTrue(ok and result == "updated" and edits == 0, "checking again must never rewrite the Farm macro")
 assertTrue(macros[1].body:find("Felcloth", 1, true) ~= nil, "your Farm macro stays as you wrote it")
@@ -537,8 +529,7 @@ fire("UPDATE_MACROS")
 assertTrue(FarmList.GetTooltipLine("Jadefire Shadowstalker") ~= nil, "/tar finds a name by its start")
 assertEqual(FarmList.GetTooltipLine("Xorothian Dreadsteed"), nil, "/targetexact needs the whole name")
 assertTrue(FarmList.GetTooltipLine("Xorothian") ~= nil, "/targetexact finds the whole name")
-assertEqual(targetButton.attributes.macrotext, TargetText("/tar Jadefire", "/targetexact Xorothian"),
-    "the macro's click keeps each name's command")
+assertEqual(clickers[2].attributes.macrotext, RowText("/targetexact Xorothian"), "a click keeps its name's command")
 assertEqual(FarmList.GetTooltipLine("Fel Jadefire"), nil, "a name only matches from its start")
 macros[1].body = "/tar Jadefire Rogue"
 fire("UPDATE_MACROS")
@@ -553,7 +544,6 @@ inCombat = false
 Carpenter:RunAfterCombatQueue()
 assertEqual(list.Header.Text.text, "Runecloth", "the list catches up after combat")
 assertEqual(clickers[1].attributes.macrotext, RowText("/tar Winterfall Shaman"), "buttons catch up after combat")
-assertEqual(targetButton.attributes.macrotext, TargetText("/tar Winterfall Shaman"), "the macro's click catches up after combat")
 
 -- Collapse, like the tracker's minimize button, only out of combat.
 local minimize = assert(list.Header.MinimizeButton, "the header needs the tracker's minimize button")
@@ -602,7 +592,6 @@ assertTrue(ok and result == "removed", "unchecking should remove the macro")
 fire("UPDATE_MACROS")
 assertTrue(not list.shown, "the list hides without the macro")
 assertEqual(#classic.shownClickers(), 0, "its buttons go with it")
-assertEqual(targetButton.attributes.macrotext, nil, "the macro's button has nothing left to run")
 
 -- =========================
 -- Retail and Forever: a section at the bottom of the quest tracker
@@ -652,7 +641,7 @@ assertEqual(section.Header.Text.text, "Ginn-su Sword", "the header shows the lis
 assertEqual(section.Header.plays, 1, "the header shines in like a new section")
 assertTrue(not touchedTracker(), "the tracker itself is never moved or changed")
 ClearTooltip()
-tooltipName, tooltipUnit = "Shrike Bat", "mouseover"
+tooltipName, tooltipUnit = "Stonevault Geomancer", "mouseover"
 postCalls[1].callback(GameTooltip)
 assertEqual(tooltipLines[1] and tooltipLines[1].text, SKULL_ICON .. "Farming for Ginn-su Sword", "unit tooltips get the line")
 ClearTooltip()
@@ -661,8 +650,7 @@ tooltipName, tooltipUnit = SECRET, "target"
 postCalls[1].callback(GameTooltip)
 assertEqual(#tooltipLines, 0, "a hidden name on a unit frame's tooltip gets nothing")
 ClearTooltip()
-assertEqual(retail.clickers()[7].attributes.macrotext, RowText("/tar Shrike Bat"), "a click targets and marks with a skull")
-assertEqual(retail.targetButton().attributes.macrotext, TargetText(unpack(SEED_TARS)), "the macro's click skips corpses here too")
+assertEqual(retail.clickers()[SEED_COUNT].attributes.macrotext, RowText("/tar Stonevault Geomancer"), "a click targets and marks with a skull")
 for _, clicker in ipairs(retail.clickers()) do
     assertEqual(clicker.parent, UIParent, "buttons stay out of the tracker, so it never turns protected")
 end
@@ -671,7 +659,7 @@ end
 section.rect = { 1000, 100, 260, 150 }
 retail.tick()
 local retailClickers = retail.clickers()
-assertEqual(#retail.shownClickers(), 7, "a button over every name")
+assertEqual(#retail.shownClickers(), SEED_COUNT, "a button over every name")
 assertEqual(retailClickers[1].points[1][4], 1020, "the button lies over its name")
 assertEqual(retailClickers[1].strata, "LOW", "the buttons share the tracker's strata, below open windows")
 section.rect = { 1000, 60, 260, 150 }
@@ -694,12 +682,12 @@ assertEqual(#retail.shownClickers(), 0, "and its buttons")
 tracker.collapsed = false
 retail.tick()
 assertTrue(section.shown and section.parent == tracker, "expanding the tracker brings the section back")
-assertEqual(#retail.shownClickers(), 7, "with its buttons")
+assertEqual(#retail.shownClickers(), SEED_COUNT, "with its buttons")
 inCombat = true
 tracker.collapsed = true
 retail.tick()
 assertTrue(not section.shown, "the section hides with the tracker in combat too")
-assertEqual(#retail.shownClickers(), 7, "buttons wait for the fight to end")
+assertEqual(#retail.shownClickers(), SEED_COUNT, "buttons wait for the fight to end")
 inCombat = false
 retail.fire("PLAYER_REGEN_ENABLED")
 assertEqual(#retail.shownClickers(), 0, "then hide")
@@ -789,13 +777,13 @@ assertEqual(section.Header.collapsedState, false, "and expands again")
 -- The tracker's text size: the section lays out again.
 lineHeight = 16
 retail.tick()
-assertEqual(section.height, 26 + 10 + 7 * 16 + 6 * 4, "bigger text, taller section")
+assertEqual(section.height, 26 + 10 + SEED_COUNT * 16 + (SEED_COUNT - 1) * 4, "bigger text, taller section")
 lineHeight = 12
 retail.tick()
 inCombat = true
 lineHeight = 16
 retail.tick()
-assertEqual(section.height, 26 + 10 + 7 * 16 + 6 * 4, "the section lays out again in combat")
+assertEqual(section.height, 26 + 10 + SEED_COUNT * 16 + (SEED_COUNT - 1) * 4, "the section lays out again in combat")
 assertEqual(retailClickers[1].height, 12, "but its buttons wait for the fight to end")
 inCombat = false
 retail.fire("PLAYER_REGEN_ENABLED")
