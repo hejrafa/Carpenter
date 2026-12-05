@@ -39,12 +39,18 @@ FarmList.SeedMobs = SEED_MOBS
 local TARGET_COMMANDS = { tar = true, target = true, targetexact = true }
 local TARGET_SLASH = SLASH_TARGET1 or "/target"
 
--- A click, and the key binding, mark what they targeted with a skull through
--- a macro line: addons can't set raid markers on Retail and Forever. Only a
--- living enemy, and "!" keeps a skull that's already there instead of taking
--- it off. Setting it on another mob moves it there.
+-- A click, and the key binding, mark what they targeted with a skull: only a
+-- living enemy, and a skull that's already there stays. Setting it on
+-- another mob moves it there. On Retail and Forever only secure code may set
+-- a marker. /tm isn't enough: the game runs it through the chat box's own
+-- handling first, which other addons can taint, and then the marker is
+-- refused. /click is a secure command, and the button it presses sets the
+-- marker with the secure "raidtarget" action, made for this.
 local SKULL = 8
-local MARK_COMMAND = (SLASH_TARGET_MARKER1 or "/tm") .. " [@target,harm,nodead] !" .. SKULL
+local SKULL_BUTTON_NAME = "CarpenterFarmSkull"
+local MARK_COMMAND = (SLASH_CLICK1 or "/click") .. " [@target,harm,nodead] " .. SKULL_BUTTON_NAME
+-- How Farm macros Carpenter made used to set it.
+local OLD_MARK_COMMAND = (SLASH_TARGET_MARKER1 or "/tm") .. " [@target,harm,nodead] !" .. SKULL
 -- /tar takes the nearest mob with the name, a corpse too, and keeps a target
 -- that already has the name. So the target is let go first, and a corpse is
 -- let go at the end.
@@ -271,7 +277,7 @@ local function ReadFarmMacro(body)
     for line in body:gmatch("[^\r\n]+") do
         line = Trim(line)
         local command = line:match("^/(%a+)")
-        if line == MARK_COMMAND or line == CLICK_COMMAND then
+        if line == OLD_MARK_COMMAND or line == CLICK_COMMAND then
             made = true
         elseif not (line:sub(1, 1) == "#" or (command and TARGET_COMMANDS[command:lower()])
             or line == CLEAR_COMMAND or line == CLEAR_DEAD_COMMAND) then
@@ -333,6 +339,7 @@ local list
 local rows = {}
 local clickers = {}
 local targetButton
+local skullButton
 local entries = {}
 local listTitle
 local collapsed = false
@@ -820,6 +827,20 @@ local function CreateList()
     if not inTracker then MakeMovable() end
 end
 
+-- The button the mark line presses: the skull on your target. /click presses
+-- it with a mouse button's release, so it acts on that, whatever
+-- ActionButtonUseKeyDown says.
+local function CreateSkullButton()
+    if skullButton then return end
+    skullButton = CreateFrame("Button", SKULL_BUTTON_NAME, nil, "SecureActionButtonTemplate")
+    skullButton:RegisterForClicks("AnyUp")
+    skullButton:SetAttribute("useOnKeyDown", false)
+    skullButton:SetAttribute("type", "raidtarget")
+    skullButton:SetAttribute("unit", "target")
+    skullButton:SetAttribute("marker", SKULL)
+    skullButton:SetAttribute("action", "set")
+end
+
 -- The button the key binding presses. It's never shown: a key binding
 -- presses it wherever it is, also in combat. It acts on the key's down or up
 -- press as your action buttons do.
@@ -847,6 +868,7 @@ function FarmList.Refresh()
     local title, found = FarmList.Parse(FarmList.IsEnabled() and FarmList.GetText() or nil)
     entries = found
     listTitle = title
+    if #found > 0 then CreateSkullButton() end
     SetTargetText(found)
     if #found == 0 then
         if list then

@@ -38,8 +38,13 @@ ObjectiveTrackerLineFont = {}
 local inCombat = false
 InCombatLockdown = function() return inCombat end
 SLASH_TARGET_MARKER1 = "/tm"
-local MARK_LINE = "/tm [@target,harm,nodead] !8"
+-- The skull: a secure /click on the button whose raidtarget action sets it.
+-- /tm runs through the chat box's handling, which other addons can taint.
+local MARK_LINE = "/click [@target,harm,nodead] CarpenterFarmSkull"
 local MARK = "\n" .. MARK_LINE
+-- How Farm macros Carpenter made used to set it.
+local OLD_MARK_LINE = "/tm [@target,harm,nodead] !8"
+local OLD_MARK = "\n" .. OLD_MARK_LINE
 local CLEAR_LINE = "/cleartarget [dead]"
 local CLEAR = CLEAR_LINE .. "\n"
 local CHECK = "[dead][noharm] "
@@ -243,11 +248,13 @@ local function LoadClient()
         end
         return list
     end
-    function client.targetButton()
+    function client.named(name)
         for _, widget in ipairs(created) do
-            if widget.name == "CarpenterFarmTarget" then return widget end
+            if widget.name == name then return widget end
         end
     end
+    function client.targetButton() return client.named("CarpenterFarmTarget") end
+    function client.skullButton() return client.named("CarpenterFarmSkull") end
     function client.shownClickers()
         local shown = {}
         for _, clicker in ipairs(client.clickers()) do
@@ -340,6 +347,7 @@ fire("PLAYER_ENTERING_WORLD")
 fire("UPDATE_MACROS")
 assertEqual(FarmList.GetFrame(), nil, "no list until you check it")
 assertEqual(classic.targetButton(), nil, "no binding button without names")
+assertEqual(classic.skullButton(), nil, "no skull button without names")
 assertEqual(CarpenterDB.farmList, nil, "nothing is saved until you check the list")
 assertTrue(not FarmList.IsEnabled() and FarmList.GetText() == "", "the list starts off and empty")
 
@@ -370,6 +378,18 @@ assertEqual(binding.attributes.macrotext, TargetText(SEED_LINES), "the binding r
 assertTrue(binding.clicks and binding.clicks[1] == "AnyUp" and binding.clicks[2] == "AnyDown",
     "the binding answers the key's press or release")
 assertEqual(binding.attributes.useOnKeyDown, nil, "the binding follows the game's key down setting, like action buttons")
+
+-- The skull: the mark line clicks a secure button that sets it.
+local skull = assert(classic.skullButton(), "the mark line needs its button")
+assertEqual(_G.CarpenterFarmSkull, skull, "/click finds the button by name")
+assertTrue(skull.parent == nil and skull.template == "SecureActionButtonTemplate", "a secure button of its own")
+assertEqual(skull.attributes.type, "raidtarget", "it marks through the secure raidtarget action")
+assertEqual(skull.attributes.unit, "target", "on your target")
+assertEqual(skull.attributes.marker, 8, "with the skull")
+assertEqual(skull.attributes.action, "set", "and never takes a skull off")
+assertTrue(skull.attributes.useOnKeyDown == false and skull.clicks and skull.clicks[1] == "AnyUp",
+    "/click presses it with a release, so it acts on that")
+assertTrue(not binding.attributes.macrotext:find("/tm", 1, true), "no /tm, which other addons can taint")
 
 local list = assert(FarmList.GetFrame(), "checking the list should bring it up")
 assertTrue(list.shown and list.parent == UIParent, "the list should show on its own")
@@ -678,13 +698,13 @@ local function CheckedMacro(clearDead)
     local lines = { "#Ginn-su Sword", "/cleartarget", SEED_BODY_LINES[2] }
     for index = 3, #SEED_BODY_LINES do lines[#lines + 1] = (SEED_BODY_LINES[index]:gsub("^/tar ", "/tar " .. CHECK)) end
     if clearDead then lines[#lines + 1] = CLEAR_LINE end
-    lines[#lines + 1] = MARK_LINE
+    lines[#lines + 1] = OLD_MARK_LINE
     return table.concat(lines, "\n")
 end
 local imported = {
     { "with the click", OldMacro(nil, { CLICK_LINE }) },
     { "with the click and Windows line breaks", (OldMacro(nil, { CLICK_LINE }):gsub("\n", "\r\n")) },
-    { "with the skull", "#Ginn-su Sword\n" .. CLEAR .. table.concat(SEED_BODY_LINES, "\n", 2) .. MARK },
+    { "with the skull", "#Ginn-su Sword\n" .. CLEAR .. table.concat(SEED_BODY_LINES, "\n", 2) .. OLD_MARK },
     { "with the check on each name", CheckedMacro(false) },
     { "that lets go of corpses", CheckedMacro(true) },
 }
@@ -699,7 +719,7 @@ for _, case in ipairs(imported) do
 end
 
 -- One you wrote other lines into becomes the list and stays.
-local yours = OldMacro(nil, { "/cast Fireball", MARK_LINE })
+local yours = OldMacro(nil, { "/cast Fireball", OLD_MARK_LINE })
 local client = Import(yours)
 assertEqual(CarpenterDB.farmList.text, seededText, "a Farm macro with your lines becomes the list")
 assertEqual(macroNames(), "Dance,Farm,Fish", "and stays")
@@ -792,6 +812,7 @@ assertEqual(#tooltipLines, 0, "a hidden name on a unit frame's tooltip gets noth
 ClearTooltip()
 assertEqual(retail.clickers()[5].attributes.macrotext, RowText("/target Stonevault Geomancer"), "a click targets and marks with a skull")
 assertEqual(retail.targetButton().attributes.macrotext, TargetText(SEED_LINES), "the binding runs the whole list")
+assertEqual(retail.skullButton().attributes.type, "raidtarget", "the skull goes through the secure action here too")
 local sectionAdd = assert(section.Header.AddButton, "the tracker's header gets the + too")
 assertEqual(sectionAdd.points[1][2], section.Header.MinimizeButton, "the + sits next to the minimize button")
 targetName, players.target = "Kobold Tunneler", false
