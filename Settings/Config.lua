@@ -728,10 +728,18 @@ local function ShowFarmListSidebar()
     ShowHiddenItemSidebar(FarmList, description, FARM_LIST_IMAGE)
 end
 
--- The Farm List's text: one mob per line, in a box drawn with the game's own
--- input border. Typing changes the list as you go; the "+" on the list
--- changes the text here.
+-- The Farm List's text: one mob per line, in a box like the macro frame's,
+-- the tooltip border around the text and its thin scroll bar, as wide as the
+-- rows above. Typing changes the list as you go; the "+" on the list changes
+-- the text here.
 local FARM_EDITOR_HEIGHT = 150
+
+local function HasTemplate(template)
+    return C_XMLUtil and C_XMLUtil.GetTemplateInfo and C_XMLUtil.GetTemplateInfo(template) ~= nil or false
+end
+
+-- Where a client lacks the macro frame's templates: the input box border and
+-- the older scroll bar, which is wider and has its own arrows.
 local INPUT_BORDER = "Interface\\Common\\Common-Input-Border-"
 
 local function AddInputBorder(box)
@@ -743,10 +751,10 @@ local function AddInputBorder(box)
     local topLeft, topRight = Piece("TL"), Piece("TR")
     local bottomLeft, bottomRight = Piece("BL"), Piece("BR")
     for _, corner in ipairs({ topLeft, topRight, bottomLeft, bottomRight }) do corner:SetSize(8, 8) end
-    topLeft:SetPoint("TOPLEFT", -5, 5)
-    topRight:SetPoint("TOPRIGHT", 5, 5)
-    bottomLeft:SetPoint("BOTTOMLEFT", -5, -5)
-    bottomRight:SetPoint("BOTTOMRIGHT", 5, -5)
+    topLeft:SetPoint("TOPLEFT")
+    topRight:SetPoint("TOPRIGHT")
+    bottomLeft:SetPoint("BOTTOMLEFT")
+    bottomRight:SetPoint("BOTTOMRIGHT")
     local function Edge(suffix, from, fromPoint, to, toPoint)
         local texture = Piece(suffix)
         texture:SetPoint("TOPLEFT", from, fromPoint)
@@ -761,16 +769,25 @@ local function AddInputBorder(box)
 end
 
 local function CreateFarmListEditor()
-    local box = CreateFrame("Frame", nil, content)
-    box:SetPoint("TOPLEFT", content, "TOPLEFT", 50, yPos - 8)
-    box:SetPoint("RIGHT", content, "RIGHT", -36, 0)
+    local macroLook = HasTemplate("TooltipBackdropTemplate") and HasTemplate("ScrollFrameTemplate")
+    local box = CreateFrame("Frame", nil, content, macroLook and "TooltipBackdropTemplate" or nil)
+    box:SetPoint("TOPLEFT", content, "TOPLEFT", 0, yPos - 4)
+    box:SetPoint("TOPRIGHT", content, "TOPRIGHT", 0, yPos - 4)
     box:SetHeight(FARM_EDITOR_HEIGHT)
-    AddInputBorder(box)
+    if not macroLook then AddInputBorder(box) end
 
-    -- The scroll bar sits right of the box.
-    local scroll = CreateFrame("ScrollFrame", "CP_FarmListText", box, "UIPanelScrollFrameTemplate")
-    scroll:SetPoint("TOPLEFT", 2, -2)
-    scroll:SetPoint("BOTTOMRIGHT", -2, 2)
+    -- Laid out as Blizzard_MacroUI lays out its text: 10 in from the
+    -- border's left, the scroll bar 6 right of the text.
+    local textRight = macroLook and 26 or 32
+    local scroll = CreateFrame("ScrollFrame", "CP_FarmListText", box,
+        macroLook and "ScrollFrameTemplate" or "UIPanelScrollFrameTemplate")
+    scroll:SetPoint("TOPLEFT", 10, -6)
+    scroll:SetPoint("BOTTOMRIGHT", -textRight, 4)
+    if macroLook and scroll.ScrollBar then
+        scroll.ScrollBar:ClearAllPoints()
+        scroll.ScrollBar:SetPoint("TOPLEFT", scroll, "TOPRIGHT", 6, -4)
+        scroll.ScrollBar:SetPoint("BOTTOMLEFT", scroll, "BOTTOMRIGHT", 6, 5)
+    end
 
     local edit = CreateFrame("EditBox", nil, scroll)
     edit:SetMultiLine(true)
@@ -796,7 +813,7 @@ local function CreateFarmListEditor()
     box:SetScript("OnMouseDown", function() edit:SetFocus() end)
     box:SetScript("OnEnter", ShowFarmListSidebar)
     box:SetScript("OnSizeChanged", function(_, width)
-        if width and width > 8 then edit:SetWidth(width - 8) end
+        if width and width > 10 + textRight then edit:SetWidth(width - 10 - textRight) end
     end)
     box:SetScript("OnShow", function()
         if not edit:HasFocus() then edit:SetText(FarmList.GetText()) end
@@ -804,7 +821,7 @@ local function CreateFarmListEditor()
     FarmList.SetChangeCallback(function()
         if box:IsShown() and not edit:HasFocus() then edit:SetText(FarmList.GetText()) end
     end)
-    yPos = yPos - (FARM_EDITOR_HEIGHT + 24)
+    yPos = yPos - (FARM_EDITOR_HEIGHT + 20)
     return box
 end
 

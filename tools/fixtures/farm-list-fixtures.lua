@@ -956,6 +956,14 @@ assertContains(config, 'name = "CP_FarmListCheck"', "Farming section checkbox")
 assertContains(config, "isChecked = function() return FarmList.IsEnabled() end", "the checkbox shows whether the list is on")
 assertContains(config, "FarmList.SetEnabled(checked)", "the checkbox turns the list on and off")
 assertContains(config, "widgets[#widgets + 1] = CreateFarmListEditor()", "a text box for the list")
+assertContains(config, 'CreateFrame("Frame", nil, content, macroLook and "TooltipBackdropTemplate" or nil)',
+    "the text box has the macro frame's border")
+assertContains(config, 'macroLook and "ScrollFrameTemplate" or "UIPanelScrollFrameTemplate"',
+    "and its scroll bar")
+assertContains(config, 'box:SetPoint("TOPLEFT", content, "TOPLEFT", 0, yPos - 4)\n    box:SetPoint("TOPRIGHT", content, "TOPRIGHT", 0, yPos - 4)',
+    "the text box is as wide as the rows above it")
+assertContains(read("Settings/Config.lua"), 'row:SetPoint("TOPLEFT", 0, yPos)\n    row:SetPoint("TOPRIGHT", 0, yPos)',
+    "rows span the page, as the text box does")
 assertContains(config, "if userInput then FarmList.SetText(self:GetText(), true) end", "typing changes the list")
 assertContains(config, "FarmList.SetChangeCallback(", "the text box follows the +")
 assertContains(config, "GetBindingKey(FarmList.BindingName)", "the sidebar names the bound key")
