@@ -91,8 +91,30 @@ local function IsMinimapClutterFrame(frameObject)
     return false
 end
 
+-- PLAYER_REGEN_DISABLED fires just before the lockdown starts, when the
+-- player already counts as in combat.
 local function IsInCombat()
-    return InCombatLockdown and InCombatLockdown()
+    if InCombatLockdown and InCombatLockdown() then
+        return true
+    end
+    return UnitAffectingCombat and UnitAffectingCombat("player") == true or false
+end
+
+-- Stay Faded in Combat: a fight keeps the HUD faded, so neither combat nor
+-- the health lost in it brings the HUD back until the fight is over. Hovering
+-- still shows a frame.
+local function StaysFadedInCombat()
+    return CarpenterDB and CarpenterDB.explorerModeCombatFadeEnabled == true or false
+end
+
+-- In a fight that keeps the HUD faded, where health doesn't count.
+local function IsFadedFight()
+    return IsInCombat() and StaysFadedInCombat()
+end
+
+-- Whether combat holds the HUD up right now.
+local function IsCombatRevealed()
+    return IsInCombat() and not StaysFadedInCombat()
 end
 
 local function IsGameEditModeActive()
@@ -178,6 +200,11 @@ end
 
 local function IsPlayerHealthSecret()
     return GetPlayerHealthState() == nil
+end
+
+-- Whether missing health holds the HUD up right now.
+local function IsHurtRevealed()
+    return not IsFadedFight() and IsPlayerKnownHurt()
 end
 
 local function IsShownFrame(frameObject)
@@ -422,6 +449,9 @@ Internal.IsEditModeSupportedClient = IsEditModeSupportedClient
 Internal.IsEnabled = IsEnabled
 Internal.IsForbiddenFrame = IsForbiddenFrame
 Internal.IsGameEditModeActive = IsGameEditModeActive
+Internal.IsCombatRevealed = IsCombatRevealed
+Internal.IsFadedFight = IsFadedFight
+Internal.IsHurtRevealed = IsHurtRevealed
 Internal.IsInCombat = IsInCombat
 Internal.IsManagedAncestorHovered = IsManagedAncestorHovered
 Internal.IsMinimapClutterFrame = IsMinimapClutterFrame

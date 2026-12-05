@@ -120,6 +120,7 @@ L.OPTION_POISON_WARNING_SCROLLING_TEXT = "Показывать всплываю�
 L.OPTION_HIDE_ERROR_MESSAGES = "Скрыть сообщения об ошибках"
 L.OPTION_ACTION_CAM = "Экшен-камера"
 L.OPTION_EXPLORER_MODE = "Режим исследователя"
+L.OPTION_EXPLORER_MODE_COMBAT_FADE = "Не показывать в бою"
 L.OPTION_MENU_TRANSPARENCY = "Скрывать микроменю и сумки"
 L.OPTION_MINIMAP_FADE = "Скрывать мини-карту"
 L.OPTION_CHAT_FADE = "Скрывать чат"

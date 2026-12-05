@@ -151,6 +151,9 @@ function Sidebar.Create(context)
         if _G["CP_PoisonWarning_ScrollingText"] then
             _G["CP_PoisonWarning_ScrollingText"]:Hide()
         end
+        if _G["CP_ExplorerMode_CombatFade"] then
+            _G["CP_ExplorerMode_CombatFade"]:Hide()
+        end
         if _G["CP_AutoRepair_GuildFunds"] then
             _G["CP_AutoRepair_GuildFunds"]:Hide()
         end
@@ -436,6 +439,32 @@ function Sidebar.Create(context)
         end
     end
 
+    local function ShowExplorerModeOptions()
+        ShowSideContent()
+
+        if not _G["CP_ExplorerMode_CombatFade"] then
+            local cb = CreateFrame("CheckButton", "CP_ExplorerMode_CombatFade", sideContent, "InterfaceOptionsCheckButtonTemplate")
+            cb:SetPoint("TOPLEFT", 0, 0)
+            SetCheckboxLabel(cb, L.OPTION_EXPLORER_MODE_COMBAT_FADE or "Stay Faded in Combat")
+            cb:SetScript("OnClick", function(self)
+                if CarpenterDB then
+                    CarpenterDB.explorerModeCombatFadeEnabled = self:GetChecked()
+                    UpdateReloadButton()
+                    local explorerMode = ns.Private.ExplorerMode
+                    if explorerMode and explorerMode.Refresh then
+                        explorerMode.Refresh()
+                    end
+                end
+            end)
+        end
+
+        local checkbox = _G["CP_ExplorerMode_CombatFade"]
+        if checkbox then
+            checkbox:Show()
+            checkbox:SetChecked(CarpenterDB and CarpenterDB.explorerModeCombatFadeEnabled)
+        end
+    end
+
     local function ShowFilterOptions()
         ShowSideContent()
         if not _G["CP_Filter_TradeBots"] then
@@ -487,6 +516,7 @@ function Sidebar.Create(context)
             SellJunkOptions = ShowSellJunkOptions,
             AutoRepairOptions = ShowAutoRepairOptions,
             WorldMapOptions = ShowWorldMapOptions,
+            ExplorerModeOptions = ShowExplorerModeOptions,
         },
         ShowCarrotSlots = ShowCarrotSlots,
         ShowMacroPreviews = ShowMacroPreviews,
@@ -495,6 +525,7 @@ function Sidebar.Create(context)
         ShowSellJunkOptions = ShowSellJunkOptions,
         ShowAutoRepairOptions = ShowAutoRepairOptions,
         ShowWorldMapOptions = ShowWorldMapOptions,
+        ShowExplorerModeOptions = ShowExplorerModeOptions,
         ShowFilterOptions = ShowFilterOptions,
         ShowChatCleanerOptions = ShowChatCleanerOptions,
         ShowPoisonWarningOptions = ShowPoisonWarningOptions,

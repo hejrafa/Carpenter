@@ -21,9 +21,11 @@ local registeredUnitEvents = Internal.registeredUnitEvents
 local IsEditModeSupportedClient = Internal.IsEditModeSupportedClient
 local IsEnabled = Internal.IsEnabled
 local IsGameEditModeActive = Internal.IsGameEditModeActive
+local IsCombatRevealed = Internal.IsCombatRevealed
+local IsFadedFight = Internal.IsFadedFight
+local IsHurtRevealed = Internal.IsHurtRevealed
 local IsInCombat = Internal.IsInCombat
 local IsPlayerHealthSecret = Internal.IsPlayerHealthSecret
-local IsPlayerKnownHurt = Internal.IsPlayerKnownHurt
 local SafeSetAlpha = Internal.SafeSetAlpha
 local HookActionButtonOverlayFunctions = Internal.HookActionButtonOverlayFunctions
 local RestoreActionButtonCooldownDrawStates = Internal.RestoreActionButtonCooldownDrawStates
@@ -98,7 +100,7 @@ end
 
 local function ScheduleRefresh()
     local callback = function()
-        if IsEnabled() and S.hudState == "faded" and not IsInCombat() and not IsPlayerKnownHurt() and not IsGameEditModeActive() then
+        if IsEnabled() and S.hudState == "faded" and not IsCombatRevealed() and not IsHurtRevealed() and not IsGameEditModeActive() then
             RefreshExplorerTargets()
         end
     end
@@ -107,7 +109,7 @@ local function ScheduleRefresh()
 end
 
 local function ShouldRefreshActionButtons()
-    if not (IsEnabled() and S.hudState == "faded" and not IsInCombat() and not IsPlayerKnownHurt() and not IsGameEditModeActive()) then
+    if not (IsEnabled() and S.hudState == "faded" and not IsCombatRevealed() and not IsHurtRevealed() and not IsGameEditModeActive()) then
         return false
     end
 
@@ -115,7 +117,7 @@ local function ShouldRefreshActionButtons()
 end
 
 local function ShouldQueueActionButtonRefresh()
-    return IsEnabled() and S.hudState == "faded" and not IsInCombat() and not IsGameEditModeActive()
+    return IsEnabled() and S.hudState == "faded" and not IsCombatRevealed() and not IsGameEditModeActive()
 end
 
 local function RunActionButtonRefresh()
@@ -158,14 +160,14 @@ local function ScheduleActionButtonRefresh()
 end
 
 local function FadeOutForExploration()
-    if not IsEnabled() or IsInCombat() then
+    if not IsEnabled() or IsCombatRevealed() then
         return
     end
     if IsGameEditModeActive() then
         RestoreVisible(0, true)
         return
     end
-    if IsPlayerKnownHurt() then
+    if IsHurtRevealed() then
         RestoreVisible(HOVER_FADE_IN_SECONDS)
         return
     end
@@ -197,17 +199,20 @@ local function ApplyExplorerMode(forceVisible)
         return
     end
 
-    local inCombat = IsInCombat()
-    if inCombat then
+    if IsCombatRevealed() then
         RestoreVisible(0)
     elseif IsGameEditModeActive() then
         RestoreVisible(0, true)
-    elseif IsPlayerKnownHurt() then
+    elseif IsHurtRevealed() then
         RestoreVisible(HOVER_FADE_IN_SECONDS)
     elseif S.hudState == "faded" then
         RefreshExplorerTargets()
         hoverDriver:Show()
         ScheduleRefresh()
+    elseif IsFadedFight() then
+        -- A fight that keeps the HUD faded doesn't wait for health to settle.
+        CancelScheduledFadeOut()
+        FadeOutForExploration()
     else
         ScheduleFadeOut()
     end
@@ -218,7 +223,7 @@ frame:SetScript("OnEvent", function(_, event, unit)
         return
     end
     if event == "UNIT_HEALTH" or event == "UNIT_HEALTH_FREQUENT" or event == "UNIT_MAXHEALTH" then
-        if unit ~= "player" then
+        if unit ~= "player" or IsFadedFight() then
             return
         end
         if IsEnabled() and IsPlayerHealthSecret() and not IsInCombat() and not IsGameEditModeActive() then
@@ -232,7 +237,7 @@ frame:SetScript("OnEvent", function(_, event, unit)
     if event == "PLAYER_LOGIN" or event == "PLAYER_ENTERING_WORLD" then
         HookActionButtonOverlayFunctions()
     end
-    ApplyExplorerMode(event == "PLAYER_REGEN_DISABLED")
+    ApplyExplorerMode(event == "PLAYER_REGEN_DISABLED" and not IsFadedFight())
 end)
 
 actionBarFrame:SetScript("OnEvent", function()
@@ -304,6 +309,16 @@ function Carpenter_ToggleExplorerMode()
     Carpenter:ToggleOption(FEATURE_KEY)
     CancelScheduledFadeOut()
     FadeOutForExploration()
+end
+
+-- The Stay Faded in Combat checkbox applies at once, also mid-fight.
+local ExplorerMode = ns.Private.ExplorerMode
+if ExplorerMode then
+    function ExplorerMode.Refresh()
+        if IsEnabled() then
+            ApplyExplorerMode(IsCombatRevealed())
+        end
+    end
 end
 
 Internal.RestoreVisible = RestoreVisible

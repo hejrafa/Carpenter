@@ -76,6 +76,7 @@ local defaults = {
     -- Immersion
     actionCamEnabled = false,
     explorerModeEnabled = false,
+    explorerModeCombatFadeEnabled = false,
     menuTransparencyEnabled = false,
     minimapFadeEnabled = false,
     chatFadeEnabled = false,

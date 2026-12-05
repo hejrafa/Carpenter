@@ -22,6 +22,7 @@ function Options.Create(context)
     local ShowSellJunkOptions = SideLogic.SellJunkOptions or context.ShowSellJunkOptions
     local ShowAutoRepairOptions = SideLogic.AutoRepairOptions or context.ShowAutoRepairOptions
     local ShowWorldMapOptions = SideLogic.WorldMapOptions or context.ShowWorldMapOptions
+    local ShowExplorerModeOptions = SideLogic.ExplorerModeOptions or context.ShowExplorerModeOptions
 
     local function Description(key)
         local text = L[key] or key
@@ -392,6 +393,7 @@ function Options.Create(context)
                     key = "explorerModeEnabled",
                     label = L.OPTION_EXPLORER_MODE or "Explorer Mode",
                     description = Description("DESC_EXPLORER_MODE"),
+                    sideLogic = ShowExplorerModeOptions,
                     image = GetSettingsImage("explorer.png"),
                 },
                 {

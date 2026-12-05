@@ -25,10 +25,10 @@ local IsCursorWithinFrameBounds = Internal.IsCursorWithinFrameBounds
 local IsEnabled = Internal.IsEnabled
 local IsForbiddenFrame = Internal.IsForbiddenFrame
 local IsGameEditModeActive = Internal.IsGameEditModeActive
-local IsInCombat = Internal.IsInCombat
+local IsCombatRevealed = Internal.IsCombatRevealed
+local IsHurtRevealed = Internal.IsHurtRevealed
 local IsMinimapClutterFrame = Internal.IsMinimapClutterFrame
 local IsMouseOverFrame = Internal.IsMouseOverFrame
-local IsPlayerKnownHurt = Internal.IsPlayerKnownHurt
 local ReadFrameAlpha = Internal.ReadFrameAlpha
 local RememberAlpha = Internal.RememberAlpha
 local SafeSetAlpha = Internal.SafeSetAlpha
@@ -328,11 +328,11 @@ local function ApplyActionButtonOverlayAlpha(button, targetAlphaOverride)
         return
     end
 
-    if targetAlpha == EXPLORING_ALPHA and (IsInCombat() or S.hudState ~= "faded" or IsPlayerKnownHurt()) then
+    if targetAlpha == EXPLORING_ALPHA and (IsCombatRevealed() or S.hudState ~= "faded" or IsHurtRevealed()) then
         return
     end
 
-    if IsInCombat() then
+    if IsCombatRevealed() then
         ApplyActionButtonCooldownDrawStates(button, targetAlpha)
         return
     end
@@ -345,7 +345,7 @@ local function ClampUpdatedActionButtonAlpha(button)
     if S.actionButtonTargetAlpha == nil then
         return
     end
-    if not (IsEnabled() and S.hudState == "faded" and not IsInCombat() and not IsPlayerKnownHurt() and not IsGameEditModeActive()) then
+    if not (IsEnabled() and S.hudState == "faded" and not IsCombatRevealed() and not IsHurtRevealed() and not IsGameEditModeActive()) then
         return
     end
 

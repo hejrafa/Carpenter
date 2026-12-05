@@ -18,6 +18,7 @@ local VISIBLE_ALPHA = Internal.VISIBLE_ALPHA
 local IsEnabled = Internal.IsEnabled
 local IsForbiddenFrame = Internal.IsForbiddenFrame
 local IsGameEditModeActive = Internal.IsGameEditModeActive
+local IsCombatRevealed = Internal.IsCombatRevealed
 local IsInCombat = Internal.IsInCombat
 local IsManagedAncestorHovered = Internal.IsManagedAncestorHovered
 local IsMouseOverFrame = Internal.IsMouseOverFrame
@@ -227,7 +228,7 @@ end
 local hoverDriver = CreateFrame("Frame")
 hoverDriver:Hide()
 hoverDriver:SetScript("OnUpdate", function(self, elapsed)
-    if not IsEnabled() or IsInCombat() then
+    if not IsEnabled() or IsCombatRevealed() then
         self:Hide()
         return
     end
