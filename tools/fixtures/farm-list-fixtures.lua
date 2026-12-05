@@ -1,8 +1,8 @@
 #!/usr/bin/env lua
 -- Offline checks for the Farm List: reading the Farm macro, the seed list in
 -- every language, the hidden-page macro that never overwrites your edits, the
--- list in the quest tracker and on its own, and the secure buttons that
--- target by name and only move out of combat.
+-- list in the quest tracker and on its own, the secure buttons that target by
+-- name, mark with a skull and only move out of combat, and the tooltip line.
 
 local repo = arg and arg[1] or "."
 if repo:sub(-1) == "/" then repo = repo:sub(1, -2) end
@@ -36,6 +36,37 @@ ObjectiveTrackerLineFont = {}
 
 local inCombat = false
 InCombatLockdown = function() return inCombat end
+SLASH_TARGET_MARKER1 = "/tm"
+local MARK = "\n/tm [@target,harm,nodead] !8"
+
+-- Hidden values: only this sentinel is secret.
+local SECRET = setmetatable({}, { __tostring = function() return "<secret>" end })
+issecretvalue = function(value) return value == SECRET end
+
+-- The game tooltip: the unit it shows, its lines, and the hook that fires
+-- when it gets a unit on clients without tooltip data.
+local players = {}
+UnitIsPlayer = function(unit) return players[unit] end
+local tooltipName, tooltipUnit
+local tooltipLines = {}
+local function ClearTooltip()
+    for index = 1, #tooltipLines do _G["GameTooltipTextLeft" .. index] = nil end
+    tooltipLines = {}
+end
+NORMAL_FONT_COLOR = { r = 1, g = 0.82, b = 0 }
+GameTooltip = {
+    hooks = {},
+    GetName = function() return "GameTooltip" end,
+    HasScript = function(_, script) return script == "OnTooltipSetUnit" end,
+    HookScript = function(self, script, handler) self.hooks[script] = handler end,
+    GetUnit = function() return tooltipName, tooltipUnit end,
+    NumLines = function() return #tooltipLines end,
+    AddLine = function(_, text, r, g, b)
+        tooltipLines[#tooltipLines + 1] = { text = text, r = r, g = g, b = b }
+        _G["GameTooltipTextLeft" .. #tooltipLines] = { GetText = function() return text end }
+    end,
+    Show = function() end,
+}
 
 -- Macros: account-wide ones from 1 up, as the game numbers them.
 local macros = {}
@@ -219,6 +250,7 @@ assertEqual(entries[1].name, "Stonevault Brawler", "/tar line")
 assertEqual(entries[2].name, "Shrike Bat", "/target drops its conditions from the name")
 assertEqual(entries[2].command, "/target [nodead] Shrike Bat", "a row runs its line as written")
 assertEqual(entries[3].name, "Stone Steward", "/targetexact drops every condition")
+assertTrue(entries[3].exact and not entries[1].exact and not entries[2].exact, "only /targetexact needs the whole name")
 assertEqual(entries[4].name, "Earthen Sculptor", "commands are case-insensitive")
 assertEqual((FarmList.Parse("#show\n#showtooltip Hearthstone\n/tar Bat")), nil, "#show lines don't name the list")
 local noTitle, none = FarmList.Parse(nil)
@@ -285,11 +317,39 @@ for index, row in ipairs(rows) do
     local clicker = assert(clickers[index], "row " .. index .. " needs a button")
     assertEqual(clicker.parent, UIParent, "row " .. index .. "'s button stays out of the list")
     assertEqual(clicker.attributes.type, "macro", "row " .. index .. " runs a macro")
-    assertEqual(clicker.attributes.macrotext, "/tar " .. mob, "row " .. index .. " targets its mob")
+    assertEqual(clicker.attributes.macrotext, "/tar " .. mob .. MARK, "row " .. index .. " targets its mob and marks it")
     assertEqual(clicker.attributes.useOnKeyDown, false, "row " .. index .. " targets once, on mouse up")
     assertEqual(clicker.clicks and clicker.clicks[1], "LeftButtonUp", "row " .. index .. " answers left clicks")
 end
 assertEqual(list.height, 26 + 10 + 7 * 12 + 6 * 4, "the list is as tall as the tracker would draw it")
+
+-- Tooltips: a mob on the list says what you farm it for.
+local onTooltipSetUnit = assert(GameTooltip.hooks.OnTooltipSetUnit, "tooltips need a hook on clients without tooltip data")
+local SKULL_ICON = "|TInterface\\TargetingFrame\\UI-RaidTargetingIcon_8:0|t "
+local function hover(name, unit)
+    ClearTooltip()
+    tooltipName, tooltipUnit = name, unit
+    onTooltipSetUnit(GameTooltip)
+    return tooltipLines
+end
+local lines = hover("Stonevault Brawler", "mouseover")
+assertEqual(#lines, 1, "a mob on the list gets one line")
+assertEqual(lines[1].text, SKULL_ICON .. "Farming for Ginn-su Sword", "the line names the list")
+assertTrue(lines[1].r == 1 and lines[1].g == 0.82, "the line is gold")
+onTooltipSetUnit(GameTooltip)
+assertEqual(#tooltipLines, 1, "the line is never added twice")
+assertEqual(#hover("Kobold Tunneler", "mouseover"), 0, "mobs off the list get nothing")
+players.mouseover = true
+assertEqual(#hover("Stonevault Brawler", "mouseover"), 0, "players get nothing")
+players.mouseover = SECRET
+assertEqual(#hover("Stonevault Brawler", "mouseover"), 1, "a hidden player flag still lets a mob through")
+players.mouseover = nil
+assertEqual(#hover(SECRET, "mouseover"), 0, "a hidden name gets nothing")
+assertEqual(#hover("stonevault brawler", nil), 1, "names match like /tar, in any case")
+ClearTooltip()
+onTooltipSetUnit({ GetUnit = function() return "Stonevault Brawler", "mouseover" end })
+assertEqual(#tooltipLines, 0, "only the game tooltip gets the line")
+ClearTooltip()
 
 -- The buttons lie over the names once the list has a place on screen.
 assertEqual(#classic.shownClickers(), 0, "no buttons before the list has a place")
@@ -318,7 +378,7 @@ assertEqual(list.Header.Text.text, "Felcloth", "the header follows the macro")
 assertEqual(#rows, 2, "rows for removed mobs hide")
 assertEqual(#classic.shownClickers(), 2, "buttons for removed mobs hide")
 assertEqual(rows[2].Text.text, "Jadefire Felsworn", "rows follow the macro")
-assertEqual(clickers[2].attributes.macrotext, "/tar [nodead] Jadefire Felsworn", "rows keep the macro's conditions")
+assertEqual(clickers[2].attributes.macrotext, "/tar [nodead] Jadefire Felsworn" .. MARK, "rows keep the macro's conditions")
 ok, result = RPMacros.Install(macro)
 assertTrue(ok and result == "updated" and edits == 0, "checking again must never rewrite the Farm macro")
 assertTrue(macros[1].body:find("Felcloth", 1, true) ~= nil, "your Farm macro stays as you wrote it")
@@ -326,6 +386,16 @@ assertTrue(macros[1].body:find("Felcloth", 1, true) ~= nil, "your Farm macro sta
 macros[1].body = "/tar Jadefire Rogue"
 fire("UPDATE_MACROS")
 assertEqual(list.Header.Text.text, "Farming", "a list without a # line gets a plain name")
+assertEqual(FarmList.GetTooltipLine("Jadefire Rogue"), SKULL_ICON .. "On your farm list", "a list without a name still says so")
+
+macros[1].body = "#Felcloth\n/tar Jadefire\n/targetexact Xorothian"
+fire("UPDATE_MACROS")
+assertTrue(FarmList.GetTooltipLine("Jadefire Shadowstalker") ~= nil, "/tar finds a name by its start")
+assertEqual(FarmList.GetTooltipLine("Xorothian Dreadsteed"), nil, "/targetexact needs the whole name")
+assertTrue(FarmList.GetTooltipLine("Xorothian") ~= nil, "/targetexact finds the whole name")
+assertEqual(FarmList.GetTooltipLine("Fel Jadefire"), nil, "a name only matches from its start")
+macros[1].body = "/tar Jadefire Rogue"
+fire("UPDATE_MACROS")
 
 -- Combat
 inCombat = true
@@ -336,7 +406,7 @@ assertTrue(Carpenter.AfterCombatQueue.FarmList ~= nil, "the list should catch up
 inCombat = false
 Carpenter:RunAfterCombatQueue()
 assertEqual(list.Header.Text.text, "Runecloth", "the list catches up after combat")
-assertEqual(clickers[1].attributes.macrotext, "/tar Winterfall Shaman", "buttons catch up after combat")
+assertEqual(clickers[1].attributes.macrotext, "/tar Winterfall Shaman" .. MARK, "buttons catch up after combat")
 
 -- Collapse, like the tracker's minimize button, only out of combat.
 local minimize = assert(list.Header.MinimizeButton, "the header needs the tracker's minimize button")
@@ -408,7 +478,17 @@ local function touchedTracker()
     return #tracker.points > 0 or #tracker.NineSlice.points > 0 or tracker.modules ~= nil
 end
 
+local postCalls = {}
+Enum = { TooltipDataType = { Unit = 2 } }
+TooltipDataProcessor = { AddTooltipPostCall = function(dataType, callback)
+    postCalls[#postCalls + 1] = { dataType = dataType, callback = callback }
+end }
+GameTooltip.hooks = {}
+
 local retail = LoadClient()
+assertEqual(#postCalls, 1, "tooltip data clients get one post call")
+assertEqual(postCalls[1].dataType, Enum.TooltipDataType.Unit, "for unit tooltips")
+assertEqual(GameTooltip.hooks.OnTooltipSetUnit, nil, "and no second hook")
 macros = {}
 assertTrue(retail.RPMacros.Install(retail.FarmList.Macros[1]), "the Farm macro installs")
 retail.fire("UPDATE_MACROS")
@@ -423,6 +503,12 @@ assertEqual(section.Header.template, "ObjectiveTrackerModuleHeaderTemplate", "th
 assertEqual(section.Header.Text.text, "Ginn-su Sword", "the header shows the list's name")
 assertEqual(section.Header.plays, 1, "the header shines in like a new section")
 assertTrue(not touchedTracker(), "the tracker itself is never moved or changed")
+ClearTooltip()
+tooltipName, tooltipUnit = "Shrike Bat", "mouseover"
+postCalls[1].callback(GameTooltip)
+assertEqual(tooltipLines[1] and tooltipLines[1].text, SKULL_ICON .. "Farming for Ginn-su Sword", "unit tooltips get the line")
+ClearTooltip()
+assertEqual(retail.clickers()[7].attributes.macrotext, "/tar Shrike Bat" .. MARK, "a click targets and marks with a skull")
 for _, clicker in ipairs(retail.clickers()) do
     assertEqual(clicker.parent, UIParent, "buttons stay out of the tracker, so it never turns protected")
 end
@@ -521,13 +607,16 @@ assertContains(config, "macros = FarmList.Macros or {}", "Farming section on the
 assertContains(config, 'checkPrefix = "CP_FarmMacro_"', "Farming section checkboxes")
 for _, code in ipairs({ "enUS", "deDE", "esES", "esMX", "frFR", "itIT", "koKR", "ptBR", "ruRU", "zhCN", "zhTW" }) do
     local strings = read("Localization/" .. code .. ".lua")
-    for _, key in ipairs({ "SECTION_FARMING", "FARM_LIST_NAME", "FARM_LIST_DESCRIPTION" }) do
+    for _, key in ipairs({ "SECTION_FARMING", "FARM_LIST_NAME", "FARM_LIST_DESCRIPTION", "FARM_LIST_TOOLTIP", "FARM_LIST_TOOLTIP_NO_TITLE" }) do
         assertContains(strings, "L." .. key .. " = ", code .. " " .. key)
     end
     local description = strings:match('L%.FARM_LIST_DESCRIPTION = "(.-)"\n')
     for _, needle in ipairs({ "{name}", "{body}", "{hl}/tar{/hl}", "{hl}#{/hl}" }) do
         assertContains(description, needle, code .. " FARM_LIST_DESCRIPTION " .. needle)
     end
+    local tooltip = strings:match('L%.FARM_LIST_TOOLTIP = "(.-)"\n')
+    local _, placeholders = tooltip:gsub("%%s", "")
+    assertEqual(placeholders, 1, code .. " FARM_LIST_TOOLTIP takes the list's name once")
 end
 
 print("farm-list fixtures ok")

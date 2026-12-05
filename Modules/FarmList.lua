@@ -2,7 +2,8 @@
 -- A fun extra on the hidden settings page. The account-wide "Farm" macro holds
 -- what you're farming, one /tar line per mob, and a list shows their names in
 -- the quest tracker, below its last section. Click a name to target the
--- nearest one; press the macro to target any of them. Edit the macro to farm
+-- nearest one and put a skull on it; press the macro to target any of them.
+-- Their tooltips say what you farm them for. Edit the macro to farm
 -- something else, and a "#" line names the list. The list shows while the
 -- macro exists. Clients without the sectioned tracker get a list of its own
 -- that you drag by its title.
@@ -38,6 +39,13 @@ FarmList.SeedMobs = SEED_MOBS
 
 -- Slash commands that target a unit by name.
 local TARGET_COMMANDS = { tar = true, target = true, targetexact = true }
+
+-- A click marks what it targeted with a skull, through the click's own
+-- macro: addons can't set raid markers on Retail and Forever. Only a living
+-- enemy, and "!" keeps a skull that's already there instead of taking it off.
+local SKULL = 8
+local MARK_COMMAND = (SLASH_TARGET_MARKER1 or "/tm") .. " [@target,harm,nodead] !" .. SKULL
+local SKULL_ICON = "|TInterface\\TargetingFrame\\UI-RaidTargetingIcon_" .. SKULL .. ":0|t"
 
 -- Tracker look, from Blizzard_ObjectiveTracker: module header, block indent,
 -- spacing, and line colors.
@@ -84,7 +92,7 @@ function FarmList.Parse(body)
                 until not changed
                 name = Trim(name)
                 if name ~= "" then
-                    entries[#entries + 1] = { name = name, command = line }
+                    entries[#entries + 1] = { name = name, command = line, exact = command:lower() == "targetexact" }
                 end
             end
         end
@@ -191,6 +199,7 @@ local list
 local rows = {}
 local clickers = {}
 local entries = {}
+local listTitle
 local collapsed = false
 local inTracker = false
 local placement
@@ -534,6 +543,7 @@ function FarmList.Refresh()
     local body = ReadMacroBody()
     local title, found = FarmList.Parse(body)
     entries = found
+    listTitle = title
     if #found == 0 then
         if list then
             list:Hide()
@@ -549,7 +559,7 @@ function FarmList.Refresh()
     list.Header.Text:SetText(title or L.SECTION_FARMING or "Farming")
     for index, entry in ipairs(found) do
         local row = rows[index] or CreateRow(index)
-        clickers[index]:SetAttribute("macrotext", entry.command)
+        clickers[index]:SetAttribute("macrotext", entry.command .. "\n" .. MARK_COMMAND)
         row.Text:SetText(entry.name)
     end
     if inTracker then
@@ -566,6 +576,73 @@ end
 
 function FarmList.GetFrame()
     return list
+end
+
+-- =========================
+-- Tooltips
+-- =========================
+local function IsReadableString(value)
+    local Secret = Carpenter and Carpenter.Secret
+    return type(value) == "string" and value ~= "" and not (Secret and Secret.IsSecret(value))
+end
+
+-- Whether a name is on the list the way /tar finds it: the whole name, or for
+-- /tar and /target its start.
+local function IsOnList(unitName)
+    local lowered = unitName:lower()
+    for _, entry in ipairs(entries) do
+        local name = entry.name:lower()
+        if lowered == name or (not entry.exact and lowered:sub(1, #name) == name) then
+            return true
+        end
+    end
+    return false
+end
+
+local function IsPlayerUnit(unit)
+    if not unit or not UnitIsPlayer then return false end
+    local ok, isPlayer = pcall(UnitIsPlayer, unit)
+    local Secret = Carpenter and Carpenter.Secret
+    if not ok or (Secret and Secret.IsSecret(isPlayer)) then return false end
+    return isPlayer and true or false
+end
+
+local function HasLine(tooltip, text)
+    local name = tooltip.GetName and tooltip:GetName()
+    if not name then return false end
+    for index = 1, tooltip:NumLines() do
+        local line = _G[name .. "TextLeft" .. index]
+        local lineText = line and line:GetText()
+        if IsReadableString(lineText) and lineText == text then return true end
+    end
+    return false
+end
+
+-- A mob on the list says what you farm it for.
+function FarmList.GetTooltipLine(unitName)
+    if #entries == 0 or not IsReadableString(unitName) or not IsOnList(unitName) then return nil end
+    if listTitle then
+        return SKULL_ICON .. " " .. string.format(L.FARM_LIST_TOOLTIP or "Farming for %s", listTitle)
+    end
+    return SKULL_ICON .. " " .. (L.FARM_LIST_TOOLTIP_NO_TITLE or "On your farm list")
+end
+
+local function AddTooltipLine(tooltip)
+    if tooltip ~= GameTooltip or not tooltip.GetUnit then return end
+    local ok, name, unit = pcall(tooltip.GetUnit, tooltip)
+    if not ok or IsPlayerUnit(unit) then return end
+    local text = FarmList.GetTooltipLine(name)
+    if not text or HasLine(tooltip, text) then return end
+    local color = NORMAL_FONT_COLOR or { r = 1, g = 0.82, b = 0 }
+    tooltip:AddLine(text, color.r, color.g, color.b)
+    tooltip:Show()
+end
+
+if TooltipDataProcessor and TooltipDataProcessor.AddTooltipPostCall and Enum and Enum.TooltipDataType
+    and Enum.TooltipDataType.Unit then
+    TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Unit, AddTooltipLine)
+elseif GameTooltip and GameTooltip.HasScript and GameTooltip:HasScript("OnTooltipSetUnit") then
+    GameTooltip:HookScript("OnTooltipSetUnit", AddTooltipLine)
 end
 
 local events = CreateFrame and CreateFrame("Frame")
