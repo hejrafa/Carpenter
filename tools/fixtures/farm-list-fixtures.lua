@@ -39,9 +39,17 @@ InCombatLockdown = function() return inCombat end
 SLASH_TARGET_MARKER1 = "/tm"
 local MARK = "\n/tm [@target,harm,nodead] !8"
 
--- Hidden values: only this sentinel is secret.
-local SECRET = setmetatable({}, { __tostring = function() return "<secret>" end })
-issecretvalue = function(value) return value == SECRET end
+-- Hidden values: only this sentinel is secret. Like the game's, it errors on
+-- math, length, joining, ordering, indexing and method calls. Plain Lua can't
+-- make == and ~= with a string fail, so those rest on the Readable helpers.
+local function UseHidden() error("attempt to use a secret value", 2) end
+local SECRET = setmetatable({}, {
+    __tostring = function() return "<secret>" end,
+    __index = UseHidden, __newindex = UseHidden, __call = UseHidden, __len = UseHidden,
+    __concat = UseHidden, __lt = UseHidden, __le = UseHidden, __unm = UseHidden,
+    __add = UseHidden, __sub = UseHidden, __mul = UseHidden, __div = UseHidden, __mod = UseHidden, __pow = UseHidden,
+})
+issecretvalue = function(value) return rawequal(value, SECRET) end
 
 -- The game tooltip: the unit it shows, its lines, and the hook that fires
 -- when it gets a unit on clients without tooltip data.
@@ -345,7 +353,18 @@ players.mouseover = SECRET
 assertEqual(#hover("Stonevault Brawler", "mouseover"), 1, "a hidden player flag still lets a mob through")
 players.mouseover = nil
 assertEqual(#hover(SECRET, "mouseover"), 0, "a hidden name gets nothing")
+assertEqual(#hover("Stonevault Brawler", SECRET), 1, "a hidden unit still lets a mob through")
 assertEqual(#hover("stonevault brawler", nil), 1, "names match like /tar, in any case")
+ClearTooltip()
+GameTooltip:AddLine("Stonevault Brawler")
+_G.GameTooltipTextLeft1.GetText = function() return SECRET end
+tooltipName, tooltipUnit = "Stonevault Brawler", "mouseover"
+onTooltipSetUnit(GameTooltip)
+assertEqual(#tooltipLines, 2, "a hidden line is never taken for the farm line")
+local numLines = GameTooltip.NumLines
+GameTooltip.NumLines = function() return SECRET end
+assertEqual(#hover("Stonevault Brawler", "mouseover"), 1, "a hidden line count still lets the line in")
+GameTooltip.NumLines = numLines
 ClearTooltip()
 onTooltipSetUnit({ GetUnit = function() return "Stonevault Brawler", "mouseover" end })
 assertEqual(#tooltipLines, 0, "only the game tooltip gets the line")
@@ -369,6 +388,43 @@ first.scripts.OnEnter(first)
 assertEqual(rows[1].Text.color[1], 1, "hovering a button lights its name")
 first.scripts.OnLeave(first)
 assertEqual(rows[1].Text.color[1], 0.8, "and leaving dims it again")
+
+-- Places, sizes, scales, strata and shown states the game hides count as
+-- unknown, never as errors.
+list.GetFrameStrata = function() return SECRET end
+list.GetFrameLevel = function() return SECRET end
+list.rect = { 810, 400, 260, 150 }
+tick()
+assertEqual(first.points[1][4], 830, "buttons follow a list whose strata and level are hidden")
+assertTrue(first.strata == list.strata and first.level > list.level, "and keep the strata and level they had")
+list.GetFrameStrata, list.GetFrameLevel = nil, nil
+
+local stringHeight = Widget.GetStringHeight
+Widget.GetStringHeight = function() return SECRET end
+tick()
+assertEqual(list.height, 26 + 10 + 7 * 12 + 6 * 4, "hidden text heights lay out as one line each")
+tick()
+Widget.GetStringHeight = stringHeight
+tick()
+
+local hiddenReads = {
+    { Widget, "GetRect", "places", function() return SECRET, SECRET, 240, 12 end },
+    { Widget, "GetRect", "sizes", function() return 820, 400, SECRET, SECRET end },
+    { Widget, "GetEffectiveScale", "the list's scale", function(self) return self == UIParent and 1 or SECRET end },
+    { Widget, "GetEffectiveScale", "the screen's scale", function(self) return self == UIParent and SECRET or 1 end },
+    { list, "IsVisible", "whether the list shows", function() return SECRET end },
+}
+for _, read in ipairs(hiddenReads) do
+    local target, method, what = read[1], read[2], read[3]
+    local original = rawget(target, method)
+    target[method] = read[4]
+    fire("UPDATE_MACROS")
+    assertEqual(#classic.shownClickers(), 0, "no buttons while the game hides " .. what)
+    tick()
+    target[method] = original
+    tick()
+    assertEqual(#classic.shownClickers(), 7, "the buttons come back once it shows " .. what)
+end
 
 -- Your edits: a new list, fewer mobs, and checking the row again keeps them.
 macros[1].body = "#Felcloth\n/tar Jadefire Rogue\n/cast Fireball\n/tar [nodead] Jadefire Felsworn"
@@ -508,6 +564,11 @@ tooltipName, tooltipUnit = "Shrike Bat", "mouseover"
 postCalls[1].callback(GameTooltip)
 assertEqual(tooltipLines[1] and tooltipLines[1].text, SKULL_ICON .. "Farming for Ginn-su Sword", "unit tooltips get the line")
 ClearTooltip()
+-- A unit frame's tooltip in combat, where the game hides the name.
+tooltipName, tooltipUnit = SECRET, "target"
+postCalls[1].callback(GameTooltip)
+assertEqual(#tooltipLines, 0, "a hidden name on a unit frame's tooltip gets nothing")
+ClearTooltip()
 assertEqual(retail.clickers()[7].attributes.macrotext, "/tar Shrike Bat" .. MARK, "a click targets and marks with a skull")
 for _, clicker in ipairs(retail.clickers()) do
     assertEqual(clicker.parent, UIParent, "buttons stay out of the tracker, so it never turns protected")
@@ -560,6 +621,21 @@ anchor = section.points[1]
 assertTrue(anchor[1] == "TOPLEFT" and anchor[2] == tracker and anchor[5] == -38, "the section takes the tracker's top")
 assertEqual(section.strata, "LOW", "the section keeps the tracker's strata on UIParent")
 assertEqual(retailClickers[1].strata, "LOW", "and so do its buttons")
+tracker.shown = true
+retail.tick()
+assertEqual(section.parent, tracker, "the section goes back in the tracker")
+
+-- While the game hides whether the tracker shows, the section stays put; a
+-- hidden strata falls back to the tracker's own.
+tracker.IsShown = function() return SECRET end
+tracker.shown = false
+retail.tick()
+assertEqual(section.parent, tracker, "the section stays put while the tracker's state is hidden")
+tracker.IsShown = nil
+tracker.GetFrameStrata = function() return SECRET end
+retail.tick()
+assertTrue(section.parent == UIParent and section.strata == "LOW", "a hidden tracker strata falls back to LOW")
+tracker.GetFrameStrata = nil
 tracker.shown = true
 retail.tick()
 assertEqual(section.parent, tracker, "the section goes back in the tracker")

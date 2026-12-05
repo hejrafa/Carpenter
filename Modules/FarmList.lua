@@ -206,9 +206,18 @@ local placement
 local lastRect
 local laidOutLineHeight
 
-local function IsUsable(value)
-    local Secret = Carpenter and Carpenter.Secret
-    return type(value) == "number" and not (Secret and Secret.IsSecret(value))
+-- Retail and Forever can hide a frame's size, place, scale, strata or whether
+-- it shows, and a unit's name. Comparing or doing math with a hidden value is
+-- an error, so every read goes through these, and a hidden one counts as
+-- unknown.
+local Secret = Carpenter.Secret
+local ReadableBool = Secret.ReadableBool
+local ReadableNumber = Secret.ReadableNumber
+local ReadableString = Secret.ReadableString
+
+-- Whether a frame shows: true or false, or nil when the game won't say.
+local function Shows(frame, method)
+    return ReadableBool(frame[method], frame)
 end
 
 local function HasTemplate(template)
@@ -246,9 +255,13 @@ end
 -- A region's rect in UIParent's units, or nil when it can't be read.
 local function GetScreenRect(region)
     local ok, left, bottom, width, height = pcall(region.GetRect, region)
-    if not ok or not (IsUsable(left) and IsUsable(bottom) and IsUsable(width) and IsUsable(height)) then return end
-    local scale = region:GetEffectiveScale() / UIParent:GetEffectiveScale()
-    if not IsUsable(scale) then return end
+    if not ok then return end
+    left, bottom = ReadableNumber(left), ReadableNumber(bottom)
+    width, height = ReadableNumber(width), ReadableNumber(height)
+    local regionScale = ReadableNumber(region:GetEffectiveScale())
+    local screenScale = ReadableNumber(UIParent:GetEffectiveScale())
+    if not (left and bottom and width and height and regionScale and screenScale) or screenScale <= 0 then return end
+    local scale = regionScale / screenScale
     return left * scale, bottom * scale, width * scale, height * scale
 end
 
@@ -256,11 +269,11 @@ end
 -- secure buttons in place during a fight.
 local function SyncClickers()
     if InCombat() then return end
-    local listShown = list and list:IsVisible()
+    local listShown = list and Shows(list, "IsVisible")
     for index, clicker in ipairs(clickers) do
         local row = rows[index]
         local left, bottom, width, height
-        if listShown and entries[index] and row:IsShown() then
+        if listShown and entries[index] and Shows(row, "IsShown") then
             left, bottom, width, height = GetScreenRect(row)
         end
         if left then
@@ -268,8 +281,10 @@ local function SyncClickers()
             clicker:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", left, bottom)
             clicker:SetSize(width, height)
             -- The list's own strata, so windows above the tracker stay on top.
-            clicker:SetFrameStrata(list:GetFrameStrata())
-            clicker:SetFrameLevel(list:GetFrameLevel() + 10)
+            local strata = ReadableString(list:GetFrameStrata())
+            if strata then clicker:SetFrameStrata(strata) end
+            local level = ReadableNumber(list:GetFrameLevel())
+            if level then clicker:SetFrameLevel(level + 10) end
             clicker:Show()
         else
             clicker:Hide()
@@ -279,7 +294,9 @@ end
 
 -- Where the list is on screen, to tell when the buttons need to follow.
 local function GetListRect()
-    if not list:IsVisible() then return "hidden" end
+    local shown = Shows(list, "IsVisible")
+    if shown == nil then return nil end
+    if not shown then return "hidden" end
     local left, bottom, width, height = GetScreenRect(list)
     if not left then return nil end
     return string.format("%.1f:%.1f:%.1f:%.1f", left, bottom, width, height)
@@ -298,8 +315,8 @@ local function Layout()
                 row:SetPoint("TOPLEFT", list, "TOPLEFT", BLOCK_OFFSET_X, -(HEADER_HEIGHT + FROM_HEADER_OFFSET_Y))
                 height = height + FROM_HEADER_OFFSET_Y
             end
-            local rowHeight = row.Text:GetStringHeight()
-            if not IsUsable(rowHeight) or rowHeight <= 0 then rowHeight = 12 end
+            local rowHeight = ReadableNumber(row.Text:GetStringHeight())
+            if not rowHeight or rowHeight <= 0 then rowHeight = 12 end
             row:SetSize(FRAME_WIDTH - BLOCK_OFFSET_X, rowHeight)
             row:Show()
             height = height + rowHeight
@@ -308,7 +325,7 @@ local function Layout()
             row:Hide()
         end
     end
-    laidOutLineHeight = rows[1] and rows[1].Text:GetStringHeight()
+    laidOutLineHeight = rows[1] and ReadableNumber(rows[1].Text:GetStringHeight())
     list:SetHeight(height)
     UpdateCollapseButton()
     SyncClickers()
@@ -320,7 +337,8 @@ local function GetBackgroundInset(tracker)
     local ok, trackerLeft, backgroundLeft = pcall(function()
         return tracker:GetLeft(), tracker.NineSlice:GetLeft()
     end)
-    if ok and IsUsable(trackerLeft) and IsUsable(backgroundLeft) then
+    trackerLeft, backgroundLeft = ReadableNumber(trackerLeft), ReadableNumber(backgroundLeft)
+    if ok and trackerLeft and backgroundLeft then
         return trackerLeft - backgroundLeft
     end
     return 30 -- Blizzard_ObjectiveTrackerContainer.xml
@@ -333,11 +351,12 @@ local function Place()
     local tracker = inTracker and GetModuleTracker()
     if not tracker or #entries == 0 then return end
 
-    local where = "tracker"
-    if tracker:IsCollapsed() then
-        where = "collapsed"
-    elseif not tracker:IsShown() then
-        where = "alone"
+    local where = "collapsed"
+    if not tracker:IsCollapsed() then
+        -- Until the game says whether the tracker shows, the list stays put.
+        local shown = Shows(tracker, "IsShown")
+        if shown == nil then return end
+        where = shown and "tracker" or "alone"
     end
     if where == placement then return end
     placement = where
@@ -360,14 +379,14 @@ local function Place()
     end
     -- The tracker's strata wherever the list sits, so windows stay above it.
     -- After the new parent, which hands down its own.
-    list:SetFrameStrata(tracker:GetFrameStrata())
+    list:SetFrameStrata(ReadableString(tracker:GetFrameStrata()) or "LOW")
     list:Show()
 end
 
 local function Watch()
     if not list or #entries == 0 then return end
     Place()
-    if rows[1] and rows[1].Text:GetStringHeight() ~= laidOutLineHeight then
+    if rows[1] and ReadableNumber(rows[1].Text:GetStringHeight()) ~= laidOutLineHeight then
         -- The tracker's text size changed.
         Layout()
         return
@@ -396,7 +415,9 @@ end
 local function SavePosition()
     if not CarpenterDB then return end
     local point, _, relativePoint, x, y = list:GetPoint(1)
-    if not point then return end
+    point, relativePoint = ReadableString(point), ReadableString(relativePoint)
+    x, y = ReadableNumber(x), ReadableNumber(y)
+    if not (point and x and y) then return end
     CarpenterDB.farmListPosition = { point = point, relativePoint = relativePoint, x = x, y = y }
 end
 
@@ -415,7 +436,7 @@ local function RestorePosition()
             local scale = tracker:GetEffectiveScale() / UIParent:GetEffectiveScale()
             return tracker:GetLeft() * scale - 20, tracker:GetTop() * scale
         end)
-        if ok and IsUsable(x) and IsUsable(y) then
+        if ok and ReadableNumber(x) and ReadableNumber(y) then
             list:SetPoint("TOPRIGHT", UIParent, "BOTTOMLEFT", x, y)
             return
         end
@@ -555,7 +576,7 @@ function FarmList.Refresh()
     end
 
     if not list then CreateList() end
-    local wasShown = list:IsShown()
+    local wasShown = Shows(list, "IsShown")
     list.Header.Text:SetText(title or L.SECTION_FARMING or "Farming")
     for index, entry in ipairs(found) do
         local row = rows[index] or CreateRow(index)
@@ -568,7 +589,7 @@ function FarmList.Refresh()
         list:Show()
     end
     Layout()
-    if not wasShown and list:IsShown() and list.Header.PlayAddAnimation then
+    if wasShown == false and Shows(list, "IsShown") and list.Header.PlayAddAnimation then
         list.Header:PlayAddAnimation()
     end
     if watcher then watcher:Show() end
@@ -581,11 +602,6 @@ end
 -- =========================
 -- Tooltips
 -- =========================
-local function IsReadableString(value)
-    local Secret = Carpenter and Carpenter.Secret
-    return type(value) == "string" and value ~= "" and not (Secret and Secret.IsSecret(value))
-end
-
 -- Whether a name is on the list the way /tar finds it: the whole name, or for
 -- /tar and /target its start.
 local function IsOnList(unitName)
@@ -600,27 +616,26 @@ local function IsOnList(unitName)
 end
 
 local function IsPlayerUnit(unit)
-    if not unit or not UnitIsPlayer then return false end
-    local ok, isPlayer = pcall(UnitIsPlayer, unit)
-    local Secret = Carpenter and Carpenter.Secret
-    if not ok or (Secret and Secret.IsSecret(isPlayer)) then return false end
-    return isPlayer and true or false
+    if not unit then return false end
+    return ReadableBool(UnitIsPlayer, unit) == true
 end
 
 local function HasLine(tooltip, text)
-    local name = tooltip.GetName and tooltip:GetName()
-    if not name then return false end
-    for index = 1, tooltip:NumLines() do
+    local name = ReadableString(tooltip.GetName and tooltip:GetName())
+    local count = ReadableNumber(tooltip:NumLines())
+    if not name or not count then return false end
+    for index = 1, count do
         local line = _G[name .. "TextLeft" .. index]
-        local lineText = line and line:GetText()
-        if IsReadableString(lineText) and lineText == text then return true end
+        if line and ReadableString(line:GetText()) == text then return true end
     end
     return false
 end
 
--- A mob on the list says what you farm it for.
+-- A mob on the list says what you farm it for. A name the game hides, as it
+-- does in combat, can't be matched, so it gets nothing.
 function FarmList.GetTooltipLine(unitName)
-    if #entries == 0 or not IsReadableString(unitName) or not IsOnList(unitName) then return nil end
+    local name = ReadableString(unitName)
+    if #entries == 0 or not name or not IsOnList(name) then return nil end
     if listTitle then
         return SKULL_ICON .. " " .. string.format(L.FARM_LIST_TOOLTIP or "Farming for %s", listTitle)
     end
