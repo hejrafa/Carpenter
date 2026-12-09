@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.9.7
+
+- New in Explorer Mode's side panel: Stay Faded in Combat. With it on, a fight no longer brings the HUD back, and neither does the health you lost in it, so the HUD stays faded while you recover. Hovering a frame still shows it.
+- On the hidden version-number page, a new Farming section has the Farm List: what you're farming, one mob per line, shown with your quests. Click a name to target the nearest living one and put a skull on it, or use the Target Farm Mob key binding (Key Bindings, Carpenter) to try the whole list from the top. A # line names the list, the + on its header adds your target, and mobs on the list say what you farm them for in their tooltip.
+
 ## 1.9.6
 
 - Mount Speed Trinket puts back the trinket you wore before mounting even after a reload or relog in the saddle. Before, it could equip the first trinket in your bags, one you had never worn in that slot or had hidden in the Trinket Drawer. When there is nothing to put back, it now equips the top trinket of that slot's drawer, so drag the one you want there to make it the default.

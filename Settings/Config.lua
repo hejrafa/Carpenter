@@ -717,8 +717,7 @@ local function SetRPMacroInstalled(macro, installed, description, image)
 end
 
 -- The Farm List's sidebar: its text box where an option's picture goes, and
--- the description below it. {key} is the key bound to Target Farm Mob, else
--- the binding's name.
+-- the description below it. {key} is the Target Farm Mob binding's name.
 local farmListBox
 
 local function ShowFarmListSidebar()
