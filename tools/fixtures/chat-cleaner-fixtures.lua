@@ -3024,6 +3024,215 @@ do
     issecretvalue = nil
 end
 
+-- Inside battlegrounds WoW Forever hides "You are now Friendly with
+-- Frostwolf Clan." as well. Each is rewritten in the chat history from the
+-- faction whose standing changed within a moment of it.
+do
+    local HIDDEN = {}
+    issecretvalue = function(value) return value == HIDDEN end
+    local inLockdown = true
+    C_ChatInfo = { InChatMessagingLockdown = function() return inLockdown end }
+    local realSystemInfo = ChatTypeInfo.SYSTEM
+    ChatTypeInfo.SYSTEM = { r = 1, g = 1, b = 0, id = 1 }
+    local labels = { "Hated", "Hostile", "Unfriendly", "Neutral", "Friendly", "Honored", "Revered", "Exalted" }
+    for standing, label in ipairs(labels) do
+        _G["FACTION_STANDING_LABEL" .. standing] = label
+    end
+    FACTION_STANDING_LABEL6_FEMALE = "Honored (her)"
+    local sex = 2
+    UnitSex = function() return sex end
+    -- The reputation list as it shows: a collapsed header hides its factions.
+    local factions = {
+        { factionID = 67, name = "Horde", isHeader = true, reaction = 4 },
+        { factionID = 729, name = "Frostwolf Clan", reaction = 4, isChild = true },
+        { factionID = 87, name = "Bloodsail Buccaneers", reaction = 4 },
+        { factionID = 169, name = "Steamwheedle Cartel", isHeader = true, isHeaderWithRep = true, reaction = 5 },
+        { factionID = 21, name = "Booty Bay", reaction = 5, isChild = true },
+    }
+    local collapsed = {}
+    local function Listed()
+        local listed, under = {}, nil
+        for _, faction in ipairs(factions) do
+            if faction.isHeader then under = faction.factionID end
+            if faction.isHeader or not faction.isChild or not collapsed[under] then listed[#listed + 1] = faction end
+        end
+        return listed
+    end
+    local function Data(faction)
+        local data = {}
+        for key, value in pairs(faction) do data[key] = value end
+        return data
+    end
+    C_Reputation = {
+        GetNumFactions = function() return #Listed() end,
+        GetFactionDataByIndex = function(index)
+            local faction = Listed()[index]
+            return faction and Data(faction)
+        end,
+        GetFactionDataByID = function(factionID)
+            for _, faction in ipairs(factions) do
+                if faction.factionID == factionID then return Data(faction) end
+            end
+        end,
+    }
+    local function Faction(name)
+        for _, faction in ipairs(factions) do
+            if faction.name == name then return faction end
+        end
+    end
+    local realTimer = C_Timer
+    local timers = {}
+    C_Timer = { After = function(_, callback) timers[#timers + 1] = callback end }
+    local function RunTimers()
+        local due = timers
+        timers = {}
+        for _, callback in ipairs(due) do callback() end
+    end
+
+    local frame1, frame2 = NewHistoryChatFrame(), NewHistoryChatFrame()
+    local realChatFrame1, realChatFrame2, realWindows = ChatFrame1, ChatFrame2, NUM_CHAT_WINDOWS
+    ChatFrame1, ChatFrame2, NUM_CHAT_WINDOWS = frame1, frame2, 2
+
+    local base = 9000
+    local function At(seconds) now = base + seconds end
+    At(0)
+    local feature = registeredChatFeatures[#registeredChatFeatures].feature
+    feature.Enable()
+    local hiddenLines = ns.Private.ChatCleaner.HiddenLines
+    local standingFrame, noticeFrame
+    for _, created in ipairs(createdFrames) do
+        if created._events.UPDATE_FACTION then standingFrame = created end
+        if created._events.PLAYER_ENTERING_BATTLEGROUND and created._events.UNIT_HEALTH then noticeFrame = created end
+    end
+    additionalChecks = additionalChecks + 1
+    if not (hiddenLines and standingFrame and noticeFrame) then
+        failures[#failures + 1] = "hidden standing: the matcher and its events should be set up"
+    else
+        local function StandingsChanged() standingFrame._scripts.OnEvent(standingFrame, "UPDATE_FACTION") end
+        -- The game adds the hidden line to both windows, then tells addons.
+        local function StandingLine()
+            local line = { frame1:Add(HIDDEN), frame2:Add(HIDDEN) }
+            noticeFrame._scripts.OnEvent(noticeFrame, "CHAT_MSG_SYSTEM", HIDDEN)
+            return line
+        end
+        local function Shown(line, index)
+            local frame = index == 2 and frame2 or frame1
+            local text = frame:Text(line[index or 1])
+            if text == HIDDEN then return "<hidden>" end
+            return plain(text)
+        end
+        local function Expect(line, expected, label)
+            for index = 1, 2 do
+                additionalChecks = additionalChecks + 1
+                local got = Shown(line, index)
+                if got ~= expected then
+                    failures[#failures + 1] = "hidden standing: " .. label .. " (window " .. index .. "): expected [" ..
+                        expected .. "] got [" .. tostring(got) .. "]"
+                end
+            end
+        end
+        local MINUS = "\226\136\146"
+
+        -- The standing changes a moment before the line, as reputation
+        -- arrives.
+        At(1)
+        Faction("Frostwolf Clan").reaction = 5
+        StandingsChanged()
+        At(1.02)
+        Expect(StandingLine(), "+ Friendly: Frostwolf Clan", "a standing reported just before the line styles it")
+
+        -- The line comes first and waits for its standing.
+        At(5)
+        local early = StandingLine()
+        Expect(early, "<hidden>", "a line waits for its standing")
+        At(5.03)
+        Faction("Frostwolf Clan").reaction = 6
+        StandingsChanged()
+        Expect(early, "+ Honored: Frostwolf Clan", "a standing reported just after the line styles it")
+
+        -- A standing that changes without UPDATE_FACTION is found by the
+        -- system line's late pass.
+        At(10)
+        local quiet = StandingLine()
+        Faction("Bloodsail Buccaneers").reaction = 3
+        Expect(quiet, "<hidden>", "a line waits while no standing has changed")
+        At(10.4)
+        RunTimers()
+        Expect(quiet, MINUS .. " Unfriendly: Bloodsail Buccaneers", "a fallen standing gets a minus")
+
+        -- A faction under a collapsed header is still read by its id.
+        At(15)
+        collapsed[67] = true
+        StandingsChanged()
+        Faction("Frostwolf Clan").reaction = 7
+        StandingsChanged()
+        Expect(StandingLine(), "+ Revered: Frostwolf Clan", "a faction under a collapsed header")
+        collapsed[67] = nil
+
+        -- The player's sex picks the label.
+        At(20)
+        sex = 3
+        Faction("Booty Bay").reaction = 6
+        StandingsChanged()
+        Expect(StandingLine(), "+ Honored (her): Booty Bay", "a female character's label")
+        sex = 2
+
+        -- A standing line shown readably claims its change, before or after
+        -- the game reports it, so a hidden line right after doesn't repeat it.
+        At(25)
+        Faction("Bloodsail Buccaneers").reaction = 2
+        StandingsChanged()
+        local _, readable = filter(nil, "CHAT_MSG_SYSTEM", "You are now Hostile with Bloodsail Buccaneers.", "")
+        additionalChecks = additionalChecks + 1
+        if plain(readable) ~= MINUS .. " Hostile: Bloodsail Buccaneers" then
+            failures[#failures + 1] = "hidden standing: a readable line knows the standing fell, got [" .. tostring(plain(readable)) .. "]"
+        end
+        At(25.3)
+        local afterShown = StandingLine()
+        At(30)
+        hiddenLines.Update()
+        Expect(afterShown, "<hidden>", "a standing shown readably isn't repeated on a hidden line")
+
+        At(35)
+        filter(nil, "CHAT_MSG_SYSTEM", "You are now Exalted with Frostwolf Clan.", "")
+        At(35.1)
+        Faction("Frostwolf Clan").reaction = 8
+        StandingsChanged()
+        local afterEarlyShown = StandingLine()
+        At(40)
+        hiddenLines.Update()
+        Expect(afterEarlyShown, "<hidden>", "a readable line before its standing still claims it")
+
+        -- A change no line claimed doesn't land on a line much later.
+        At(45)
+        Faction("Bloodsail Buccaneers").reaction = 3
+        StandingsChanged()
+        At(50)
+        local late = StandingLine()
+        At(54)
+        hiddenLines.Update()
+        Expect(late, "<hidden>", "an old change doesn't style a later line")
+
+        -- Out of lockdown, nothing is touched.
+        inLockdown = false
+        At(60)
+        Faction("Bloodsail Buccaneers").reaction = 4
+        StandingsChanged()
+        Expect(StandingLine(), "<hidden>", "nothing changes outside lockdown")
+    end
+
+    feature.Disable()
+    C_Timer = realTimer
+    ChatFrame1, ChatFrame2, NUM_CHAT_WINDOWS = realChatFrame1, realChatFrame2, realWindows
+    ChatTypeInfo.SYSTEM = realSystemInfo
+    C_ChatInfo, C_Reputation, UnitSex = nil, nil, nil
+    for standing in ipairs(labels) do
+        _G["FACTION_STANDING_LABEL" .. standing] = nil
+    end
+    FACTION_STANDING_LABEL6_FEMALE = nil
+    issecretvalue = nil
+end
+
 -- Retail and Forever: Blizzard code prints through AddMessage and keeps
 -- running, so the line is edited after it is added rather than replacing
 -- AddMessage, which would taint that code.

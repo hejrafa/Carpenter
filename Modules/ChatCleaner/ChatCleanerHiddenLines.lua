@@ -12,28 +12,31 @@
 --   2. A skill-up, from the skill rank that rose within a moment of it
 --      (skill ranks stay readable). Two skills rising together each take
 --      a line.
---   3. Your own death, the game's "[You died.]" Death Recap link, which it
+--   3. A reputation standing change ("You are now Friendly with ..."), from
+--      the faction whose standing changed within a moment of it (standings
+--      stay readable): the waiting system line nearest it.
+--   4. Your own death, the game's "[You died.]" Death Recap link, which it
 --      adds with no chat event: the one hidden line that comes with or after
 --      PLAYER_DEAD, a combat info line before a system line.
---   4. A battleground's group forming as you enter: "Party converted to
+--   5. A battleground's group forming as you enter: "Party converted to
 --      Raid" (in a raid), the loot method and the loot threshold, in a row
 --      just before GROUP_JOINED (a probe's log). They are told by their
 --      place, as the loot settings may not change.
---   5. Joining or leaving a battleground queue, from the queue that starts
+--   6. Joining or leaving a battleground queue, from the queue that starts
 --      or ends right after its line. The queues the game drops and adds back
 --      as you enter a battleground: the drop has no line, and each one added
 --      back has its own "You have joined the queue for ..." just before it.
---   6. A join or departure, from the roster change it comes with (at most a
+--   7. A join or departure, from the roster change it comes with (at most a
 --      quarter second before it in three battleground logs). Each change
 --      names its nearest line; battlegrounds send two lines per change, so
 --      there each then empties its next nearest. A player who joins before
 --      the game has their name is a change once the name comes, reaching
 --      back to when they joined. A new group leader names one line the same
 --      way.
---   7. A group member's death, when exactly one death and one line meet
+--   8. A group member's death, when exactly one death and one line meet
 --      within a second; or a death seen up to 2.5 s after the one line
 --      still waiting, as a far-off member's health comes less often.
---   8. On Forever, in a battleground: "Notify system has been
+--   9. On Forever, in a battleground: "Notify system has been
 --      disabled/enabled", the first hidden line right after entering (it
 --      doesn't always come) and right after the battle begins; and
 --      Blizzard's batched "has joined the battle" lines in the first minute,
@@ -64,6 +67,7 @@ local LATE_DEATH_WINDOW = 2.5
 -- A late death is matched once its own line, had it one, would have come.
 HiddenLines.DEATH_SETTLE_DELAY = DEATH_WINDOW + 0.05
 local SKILL_WINDOW = 1.5
+local STANDING_WINDOW = 1.5
 local ENTER_NOTICE_WINDOW = 1.5
 local START_NOTICE_WINDOW = 5
 local START_NOTICE_GRACE = HiddenLines.START_NOTICE_GRACE
@@ -86,13 +90,15 @@ local IsSecret = Carpenter.Secret.IsSecret
 --   FormatChange(change)
 --   GetSkillRises()     recent skill rank rises { name, rank, time }, oldest first
 --   FormatSkillRise(rise)
+--   GetStandingChanges()  recent reputation standing changes { name, standing, rose, time }, oldest first
+--   FormatStandingChange(change)
 --   GetQueueChanges()   recent battleground queue changes { kind, name, time }, oldest first
 --   FormatQueueChange(change)
 --   IsHiddenChatEvent(event)  true for the chat events rebuilt here
 --   FormatHiddenChat(event, args)  the styled line, or nil
 --   FormatOwnDeath()    the styled "You died" line, or nil
 --   IsActive()          true while lines can be hidden
---   IsForever()         rule 8 only applies on WoW Forever
+--   IsForever()         rule 9 only applies on WoW Forever
 function HiddenLines.Create(config)
     config = config or {}
     local api = {}
@@ -241,6 +247,32 @@ function HiddenLines.Create(config)
                     rise.claims[frame] = 1
                     Apply(line, config.FormatSkillRise(rise))
                     break
+                end
+            end
+        end
+    end
+
+    -- Each standing change names the waiting system line nearest it that
+    -- this window hasn't had named yet.
+    local function ResolveStandingLines(frame, lines, Apply)
+        if not (config.GetStandingChanges and config.FormatStandingChange) then return end
+        local waiting = false
+        for _, line in ipairs(lines) do
+            if not line.resolved then waiting = true break end
+        end
+        if not waiting then return end
+        for _, change in ipairs(config.GetStandingChanges() or {}) do
+            if Claims(change, frame) == 0 then
+                local nearest, nearestGap
+                for _, line in ipairs(lines) do
+                    local gap = math.abs(change.time - line.time)
+                    if not line.resolved and gap <= STANDING_WINDOW and (not nearestGap or gap < nearestGap) then
+                        nearest, nearestGap = line, gap
+                    end
+                end
+                if nearest then
+                    change.claims[frame] = 1
+                    Apply(nearest, config.FormatStandingChange(change))
                 end
             end
         end
@@ -459,6 +491,7 @@ function HiddenLines.Create(config)
         -- The rules in order of precedence: the most certain claims first.
         ResolveChatLines(lines)
         ResolveSkillLines(frame, skillLines, Apply)
+        ResolveStandingLines(frame, systemLines, Apply)
         ResolveOwnDeath(frame, systemLines, miscLines, Apply, now)
         ResolveGroupSetup(frame, systemLines, Apply)
         ResolveQueueChanges(frame, systemLines, queueChanges, Apply)

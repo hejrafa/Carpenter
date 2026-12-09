@@ -300,7 +300,8 @@ function System.Create()
         local standing, standingFaction = message:match("You are now (.-) with (.+)")
         if standing and standingFaction then
             local cleanFaction = CleanPunctuation(StripBrackets(standingFaction))
-            return SpaceBeforeX(PREFIX_PLUS .. Palette.white .. standing .. ": |r" .. Palette.bluePurple .. cleanFaction .. "|r")
+            local change = api.ClaimVisibleStandingChange(cleanFaction)
+            return api.FormatStandingChange({ name = cleanFaction, standing = standing, rose = change and change.rose })
         end
 
         local repMsg = Utils.StripColorsAndLinks(message):gsub("[%[%]]", "")
@@ -558,6 +559,135 @@ function System.Create()
     function api.GetSkillRises()
         api.RefreshSkillRanks()
         return skillRises
+    end
+
+    -- "+ Friendly: Frostwolf Clan", or "−" when the standing fell.
+    function api.FormatStandingChange(change)
+        return SpaceBeforeX((change.rose == false and PREFIX_MINUS or PREFIX_PLUS) .. Palette.white ..
+            change.standing .. ": |r" .. Palette.bluePurple .. change.name .. "|r")
+    end
+
+    -- WoW Forever hides "You are now Friendly with Frostwolf Clan." from
+    -- addons inside battlegrounds, but standings stay readable. Like a skill
+    -- rank, each standing that changes is kept a few seconds so
+    -- ChatCleanerHiddenLines can rewrite the hidden line with it. A faction
+    -- under a collapsed header isn't listed, so one seen before is read by
+    -- its id.
+    local STANDING_CHANGE_WINDOW_SECONDS = 3
+    local standingByFaction = {}
+    local standingChanges = {}
+    local shownStandings = {}
+
+    local function NumFactions()
+        local reputation = C_Reputation
+        if reputation and reputation.GetNumFactions and reputation.GetFactionDataByIndex then
+            return reputation.GetNumFactions()
+        end
+        return GetNumFactions and GetNumFactions() or 0
+    end
+
+    -- factionID, name and standing (1 Hated to 8 Exalted) of a reputation
+    -- row; nothing for a header without its own reputation.
+    local function FactionAt(index)
+        local reputation = C_Reputation
+        if reputation and reputation.GetNumFactions and reputation.GetFactionDataByIndex then
+            local data = reputation.GetFactionDataByIndex(index)
+            if type(data) == "table" and not (data.isHeader and not data.isHeaderWithRep) then
+                return data.factionID, data.name, data.reaction
+            end
+        elseif GetFactionInfo then
+            local name, _, reaction, _, _, _, _, _, isHeader, _, hasRep, _, _, factionID = GetFactionInfo(index)
+            if not (isHeader and not hasRep) then return factionID, name, reaction end
+        end
+    end
+
+    local function FactionByID(factionID)
+        local reputation = C_Reputation
+        if reputation and reputation.GetFactionDataByID then
+            local data = reputation.GetFactionDataByID(factionID)
+            if type(data) == "table" then return data.name, data.reaction end
+        elseif GetFactionInfoByID then
+            local name, _, reaction = GetFactionInfoByID(factionID)
+            return name, reaction
+        end
+    end
+
+    -- The standing's name as the game writes it in that line. Retail's
+    -- friendships and renown have their own ranks and lines, so they get none.
+    local function StandingLabel(factionID, standing)
+        local gossip = C_GossipInfo
+        if gossip and gossip.GetFriendshipReputation then
+            local info = gossip.GetFriendshipReputation(factionID)
+            local friendship = type(info) == "table" and ReadableNumber(info.friendshipFactionID)
+            if friendship and friendship > 0 then return nil end
+        end
+        local reputation = C_Reputation
+        if reputation and reputation.IsMajorFaction and reputation.IsMajorFaction(factionID) then return nil end
+        local key = "FACTION_STANDING_LABEL" .. standing
+        local female = UnitSex and ReadableNumber(UnitSex("player")) == 3 and _G[key .. "_FEMALE"]
+        local label = type(female) == "string" and female or _G[key]
+        if type(label) == "string" and label ~= "" then return label end
+    end
+
+    local function NoteStanding(factionID, name, standing, now)
+        local previous = standingByFaction[factionID]
+        standingByFaction[factionID] = standing
+        if not previous or standing == previous then return end
+        -- Its line was readable and has already been styled.
+        local shown = shownStandings[name]
+        shownStandings[name] = nil
+        if shown and now - shown <= STANDING_CHANGE_WINDOW_SECONDS then return end
+        local label = StandingLabel(factionID, standing)
+        if label then
+            standingChanges[#standingChanges + 1] = { name = name, standing = label, rose = standing > previous, time = now }
+        end
+    end
+
+    local function ReadStandings(now)
+        local listed = {}
+        for index = 1, NumFactions() do
+            local factionID, name, standing = FactionAt(index)
+            factionID, name, standing = ReadableNumber(factionID), ReadableString(name), ReadableNumber(standing)
+            if factionID and name and standing then
+                listed[factionID] = true
+                NoteStanding(factionID, name, standing, now)
+            end
+        end
+        for factionID in pairs(standingByFaction) do
+            if not listed[factionID] then
+                local name, standing = FactionByID(factionID)
+                name, standing = ReadableString(name), ReadableNumber(standing)
+                if name and standing then NoteStanding(factionID, name, standing, now) end
+            end
+        end
+    end
+
+    function api.RefreshStandings()
+        local now = GetTime()
+        while standingChanges[1] and now - standingChanges[1].time > STANDING_CHANGE_WINDOW_SECONDS do
+            table.remove(standingChanges, 1)
+        end
+        pcall(ReadStandings, now)
+    end
+
+    -- A readable standing line speaks for itself, so its change isn't left
+    -- waiting for a hidden line, also when the game reports the new standing
+    -- after the line. Returns the change, which says whether it rose.
+    function api.ClaimVisibleStandingChange(name)
+        api.RefreshStandings()
+        for index, change in ipairs(standingChanges) do
+            if change.name == name then
+                table.remove(standingChanges, index)
+                return change
+            end
+        end
+        shownStandings[name] = GetTime()
+    end
+
+    -- Recent standing changes, oldest first: { name, standing, rose, time }.
+    function api.GetStandingChanges()
+        api.RefreshStandings()
+        return standingChanges
     end
 
     -- WoW Forever hides system lines from addons inside battlegrounds, so

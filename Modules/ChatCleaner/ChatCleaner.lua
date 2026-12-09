@@ -245,6 +245,8 @@ local hiddenLines = HiddenLines.Create({
     FormatChange = socialFormatter.FormatGroupChange,
     GetSkillRises = systemFormatter.GetSkillRises,
     FormatSkillRise = systemFormatter.FormatSkillRise,
+    GetStandingChanges = systemFormatter.GetStandingChanges,
+    FormatStandingChange = systemFormatter.FormatStandingChange,
     GetQueueChanges = systemFormatter.GetQueueChanges,
     FormatQueueChange = systemFormatter.FormatQueueChange,
     IsActive = function()
@@ -299,6 +301,17 @@ skillRankFrame:SetScript("OnEvent", function(_, event, arg1)
             UpdateHiddenLines(SKILL_LATE_PASS)
         end
     elseif hiddenLines.HasPending() then
+        UpdateHiddenLines()
+    end
+end)
+
+-- Keeps the reputation standing snapshot current the same way. The hidden
+-- system line's own passes look for a new standing too, in case the game
+-- reports it after the line.
+local standingFrame = CreateFrame("Frame")
+standingFrame:SetScript("OnEvent", function()
+    systemFormatter.RefreshStandings()
+    if hiddenLines.HasPending() then
         UpdateHiddenLines()
     end
 end)
@@ -371,15 +384,19 @@ Carpenter:RegisterFeature("chatCleanerEnabled", {
         skillRankFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
         skillRankFrame:RegisterEvent("SKILL_LINES_CHANGED")
         skillRankFrame:RegisterEvent("CHAT_MSG_SKILL")
+        standingFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
+        standingFrame:RegisterEvent("UPDATE_FACTION")
         for _, event in ipairs(GROUP_NOTICE_EVENTS) do
             groupNoticeFrame:RegisterEvent(event)
         end
         systemFormatter.RefreshSkillRanks()
+        systemFormatter.RefreshStandings()
         socialFormatter.NoteGroupRoster(true)
         systemFormatter.RefreshQueues()
     end,
     Disable = function()
         skillRankFrame:UnregisterAllEvents()
+        standingFrame:UnregisterAllEvents()
         groupNoticeFrame:UnregisterAllEvents()
     end,
 })
