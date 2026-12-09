@@ -247,6 +247,8 @@ local hiddenLines = HiddenLines.Create({
     FormatSkillRise = systemFormatter.FormatSkillRise,
     GetStandingChanges = systemFormatter.GetStandingChanges,
     FormatStandingChange = systemFormatter.FormatStandingChange,
+    GetSpellChanges = systemFormatter.GetSpellChanges,
+    FormatSpellChange = systemFormatter.FormatSpellChange,
     RequestGuildLog = socialFormatter.RequestGuildLog,
     GetGuildChanges = socialFormatter.GetGuildChanges,
     FormatGuildChange = socialFormatter.FormatGuildChange,
@@ -314,6 +316,17 @@ end)
 local standingFrame = CreateFrame("Frame")
 standingFrame:SetScript("OnEvent", function()
     systemFormatter.RefreshStandings()
+    if hiddenLines.HasPending() then
+        UpdateHiddenLines()
+    end
+end)
+
+-- Keeps the spellbook snapshot current the same way, for the lines of
+-- spells learned and unlearned. A loading screen lets the book settle first.
+local spellBookFrame = CreateFrame("Frame")
+spellBookFrame:SetScript("OnEvent", function(_, event)
+    if event == "PLAYER_ENTERING_WORLD" then systemFormatter.SettleSpells() end
+    systemFormatter.RefreshSpells()
     if hiddenLines.HasPending() then
         UpdateHiddenLines()
     end
@@ -394,17 +407,21 @@ Carpenter:RegisterFeature("chatCleanerEnabled", {
         skillRankFrame:RegisterEvent("CHAT_MSG_SKILL")
         standingFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
         standingFrame:RegisterEvent("UPDATE_FACTION")
+        spellBookFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
+        spellBookFrame:RegisterEvent("SPELLS_CHANGED")
         for _, event in ipairs(GROUP_NOTICE_EVENTS) do
             groupNoticeFrame:RegisterEvent(event)
         end
         systemFormatter.RefreshSkillRanks()
         systemFormatter.RefreshStandings()
+        systemFormatter.RefreshSpells()
         socialFormatter.NoteGroupRoster(true)
         systemFormatter.RefreshQueues()
     end,
     Disable = function()
         skillRankFrame:UnregisterAllEvents()
         standingFrame:UnregisterAllEvents()
+        spellBookFrame:UnregisterAllEvents()
         groupNoticeFrame:UnregisterAllEvents()
     end,
 })

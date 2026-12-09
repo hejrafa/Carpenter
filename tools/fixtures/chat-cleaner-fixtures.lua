@@ -3233,6 +3233,238 @@ do
     issecretvalue = nil
 end
 
+-- Changing talents inside a battleground brings a "You have learned ..." or
+-- "You have unlearned ..." line for each spell, which WoW Forever hides as
+-- well. Each is rewritten in the chat history from the spell that joined or
+-- left the spellbook within a moment of it.
+do
+    local HIDDEN = {}
+    issecretvalue = function(value) return value == HIDDEN end
+    local inLockdown = true
+    C_ChatInfo = { InChatMessagingLockdown = function() return inLockdown end }
+    local realSystemInfo = ChatTypeInfo.SYSTEM
+    ChatTypeInfo.SYSTEM = { r = 1, g = 1, b = 0, id = 1 }
+    local realEnum = Enum
+    local SPELL, FUTURE_SPELL = 1, 2
+    Enum = { SpellBookSpellBank = { Player = 0, Pet = 1 }, SpellBookItemType = { Spell = SPELL, FutureSpell = FUTURE_SPELL } }
+    local spells = {
+        [6603] = { name = "Attack" },
+        [3127] = { name = "Parry", subtext = "Passive" },
+        [1752] = { name = "Sinister Strike" },
+        [14251] = { name = "Riposte" },
+        [16511] = { name = "Hemorrhage" },
+        [14183] = { name = "Premeditation" },
+        [14076] = { name = "Dirty Tricks" },
+        [90001] = { name = "Death Mark", subtext = "Rank 2" },
+        [90002] = { name = "Death Mark", subtext = "Rank 3" },
+        [3128] = { name = "Dodge", subtext = "Passive" },
+        [2983] = { name = "Sprint" },
+        [5171] = { name = "Slice and Dice" },
+        [1784] = { name = "Stealth" },
+        [23451] = { name = "Speed" },
+    }
+    C_Spell = {
+        GetSpellName = function(spellID) return spells[spellID] and spells[spellID].name end,
+        GetSpellSubtext = function(spellID) return spells[spellID] and (spells[spellID].subtext or "") end,
+    }
+    -- The book's skill lines and their items: an id, or { id, future = true }
+    -- for a spell not learned yet, or { id, offSpec = true }.
+    local book = {
+        { items = { 6603, 3127 } },
+        { items = { 1752, 14251 } },
+        { items = { 5171 }, offSpecID = 260 },
+        { items = { 1784 }, shouldHide = true },
+    }
+    local function Item(slot)
+        local first = 0
+        for _, line in ipairs(book) do
+            if slot <= first + #line.items then
+                local item = line.items[slot - first]
+                if type(item) ~= "table" then item = { item } end
+                return {
+                    actionID = item[1], spellID = item[1], name = spells[item[1]].name, subName = "",
+                    itemType = item.future and FUTURE_SPELL or SPELL, isPassive = false, isOffSpec = item.offSpec == true,
+                }
+            end
+            first = first + #line.items
+        end
+    end
+    C_SpellBook = {
+        GetNumSpellBookSkillLines = function() return #book end,
+        GetSpellBookSkillLineInfo = function(index)
+            local first = 0
+            for i = 1, index - 1 do first = first + #book[i].items end
+            local line = book[index]
+            return line and {
+                name = "Line " .. index, iconID = 0, itemIndexOffset = first, numSpellBookItems = #line.items,
+                isGuild = false, shouldHide = line.shouldHide == true, offSpecID = line.offSpecID,
+            }
+        end,
+        GetSpellBookItemInfo = function(slot, bank)
+            if bank ~= Enum.SpellBookSpellBank.Player then return nil end
+            return Item(slot)
+        end,
+    }
+    local realTimer = C_Timer
+    local timers = {}
+    C_Timer = { After = function(_, callback) timers[#timers + 1] = callback end }
+    local function RunTimers()
+        local due = timers
+        timers = {}
+        for _, callback in ipairs(due) do callback() end
+    end
+
+    local frame1, frame2 = NewHistoryChatFrame(), NewHistoryChatFrame()
+    local realChatFrame1, realChatFrame2, realWindows = ChatFrame1, ChatFrame2, NUM_CHAT_WINDOWS
+    ChatFrame1, ChatFrame2, NUM_CHAT_WINDOWS = frame1, frame2, 2
+
+    local base = 10000
+    local function At(seconds) now = base + seconds end
+    At(0)
+    local feature = registeredChatFeatures[#registeredChatFeatures].feature
+    feature.Enable()
+    local hiddenLines = ns.Private.ChatCleaner.HiddenLines
+    local spellFrame, noticeFrame
+    for _, created in ipairs(createdFrames) do
+        if created._events.SPELLS_CHANGED then spellFrame = created end
+        if created._events.PLAYER_ENTERING_BATTLEGROUND and created._events.UNIT_HEALTH then noticeFrame = created end
+    end
+    additionalChecks = additionalChecks + 1
+    if not (hiddenLines and spellFrame and noticeFrame) then
+        failures[#failures + 1] = "hidden spells: the matcher and its events should be set up"
+    else
+        local function SpellsChanged() spellFrame._scripts.OnEvent(spellFrame, "SPELLS_CHANGED") end
+        -- The game adds the hidden line to both windows, then tells addons.
+        local function SpellLine()
+            local line = { frame1:Add(HIDDEN), frame2:Add(HIDDEN) }
+            noticeFrame._scripts.OnEvent(noticeFrame, "CHAT_MSG_SYSTEM", HIDDEN)
+            return line
+        end
+        local function Shown(line, index)
+            local frame = index == 2 and frame2 or frame1
+            local text = frame:Text(line[index or 1])
+            if text == HIDDEN then return "<hidden>" end
+            return plain(text)
+        end
+        local function Expect(line, expected, label)
+            for index = 1, 2 do
+                additionalChecks = additionalChecks + 1
+                local got = Shown(line, index)
+                if got ~= expected then
+                    failures[#failures + 1] = "hidden spells: " .. label .. " (window " .. index .. "): expected [" ..
+                        expected .. "] got [" .. tostring(got) .. "]"
+                end
+            end
+        end
+        local MINUS = "\226\136\146"
+
+        -- A talent change: the lines come first, then the book changes. Each
+        -- spell names a line, unlearned ones first.
+        At(1)
+        local respec = { SpellLine(), SpellLine(), SpellLine(), SpellLine() }
+        Expect(respec[1], "<hidden>", "a line waits for its spell")
+        At(1.02)
+        book[2].items = { 1752, 16511, 14183, 14076 }
+        SpellsChanged()
+        Expect(respec[1], MINUS .. " Unlearned: [Riposte]", "a spell that left the book")
+        Expect(respec[2], "+ Learned: [Hemorrhage]", "the first spell that joined the book")
+        Expect(respec[3], "+ Learned: [Premeditation]", "the second spell that joined the book")
+        Expect(respec[4], "+ Learned: [Dirty Tricks]", "the third spell that joined the book")
+
+        -- The book changes first; the line names the spell with its rank.
+        At(5)
+        book[2].items = { 1752, 16511, 14183, 14076, 90001 }
+        SpellsChanged()
+        At(5.02)
+        Expect(SpellLine(), "+ Learned: [Death Mark (Rank 2)]", "a spell's rank, from a change just before the line")
+
+        -- A higher rank taking a lower one's place is one line, not two.
+        At(10)
+        book[2].items = { 1752, 16511, 14183, 14076, 90002 }
+        SpellsChanged()
+        local upgraded = SpellLine()
+        At(10.05)
+        local other = SpellLine()
+        Expect(upgraded, "+ Learned: [Death Mark (Rank 3)]", "a higher rank")
+        Expect(other, "<hidden>", "the lower rank it replaced takes no line")
+
+        -- A passive keeps its subtext, as the game links it.
+        At(15)
+        book[1].items = { 6603, 3127, 3128 }
+        SpellsChanged()
+        Expect(SpellLine(), "+ Learned: [Dodge (Passive)]", "a passive's subtext")
+
+        -- A spell that leaves the book without SPELLS_CHANGED is found by the
+        -- line's late pass.
+        At(20)
+        local quiet = SpellLine()
+        book[2].items = { 1752, 16511, 14183, 90002 }
+        Expect(quiet, "<hidden>", "a line waits while the book hasn't changed")
+        At(20.4)
+        RunTimers()
+        Expect(quiet, MINUS .. " Unlearned: [Dirty Tricks]", "a spell found by the late pass")
+
+        -- Off-spec spells, hidden skill lines and spells not learned yet
+        -- aren't lessons; a spell not learned yet is one once it's learned.
+        At(25)
+        book[2].items = { 1752, 16511, 14183, 90002, { 2983, future = true }, { 1784, offSpec = true } }
+        book[3].items = { 5171, 1784 }
+        book[4].items = { 1784, 23451 }
+        SpellsChanged()
+        local nothing = SpellLine()
+        hiddenLines.Update()
+        Expect(nothing, "<hidden>", "off-spec, hidden and future spells name no line")
+        At(30)
+        book[2].items = { 1752, 16511, 14183, 90002, 2983, { 1784, offSpec = true } }
+        SpellsChanged()
+        Expect(SpellLine(), "+ Learned: [Sprint]", "a future spell once it's learned")
+
+        -- After a loading screen the book settles: a battleground's own spell
+        -- joining it names no line, such as the battleground's notices.
+        At(35)
+        spellFrame._scripts.OnEvent(spellFrame, "PLAYER_ENTERING_WORLD")
+        At(36)
+        book[1].items = { 6603, 3127, 3128, 23451 }
+        SpellsChanged()
+        At(36.1)
+        local notice = SpellLine()
+        hiddenLines.Update()
+        Expect(notice, "<hidden>", "a spell added as the book settles names no line")
+        At(45)
+        book[1].items = { 6603, 3127, 3128 }
+        SpellsChanged()
+        Expect(SpellLine(), MINUS .. " Unlearned: [Speed]", "a change once the book has settled")
+
+        -- A change no line claimed doesn't land on a line much later.
+        At(50)
+        book[1].items = { 6603, 3127 }
+        SpellsChanged()
+        At(55)
+        local late = SpellLine()
+        hiddenLines.Update()
+        Expect(late, "<hidden>", "an old change doesn't style a later line")
+
+        -- A change outside lockdown has a readable line of its own.
+        At(60)
+        inLockdown = false
+        book[1].items = { 6603, 3127, 3128 }
+        SpellsChanged()
+        inLockdown = true
+        At(60.5)
+        local afterReadable = SpellLine()
+        hiddenLines.Update()
+        Expect(afterReadable, "<hidden>", "a change outside lockdown names no hidden line")
+    end
+
+    feature.Disable()
+    C_Timer = realTimer
+    ChatFrame1, ChatFrame2, NUM_CHAT_WINDOWS = realChatFrame1, realChatFrame2, realWindows
+    ChatTypeInfo.SYSTEM = realSystemInfo
+    C_ChatInfo, C_SpellBook, C_Spell = nil, nil, nil
+    Enum = realEnum
+    issecretvalue = nil
+end
+
 -- Guild joins, departures and kicks: styled when readable, and inside
 -- battlegrounds, where WoW Forever hides them, named from the guild's event
 -- log, which is asked for when a hidden line nothing else explains waits.

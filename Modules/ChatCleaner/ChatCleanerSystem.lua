@@ -57,6 +57,15 @@ function System.Create()
         return false
     end
 
+    -- "+ Learned: [Sprint]" and "− Unlearned: [Sprint]", with the spell's link.
+    local function LearnedLine(display)
+        return SpaceBeforeX(PREFIX_PLUS .. Palette.white .. T("CHAT_LEARNED_LABEL") .. " |r" .. Palette.purple .. display .. "|r")
+    end
+
+    local function UnlearnedLine(display)
+        return SpaceBeforeX(PREFIX_MINUS .. Palette.white .. T("CHAT_UNLEARNED_LABEL") .. " |r" .. Palette.purple .. display .. "|r")
+    end
+
     local function ShouldSuppressStoryModeQuestAccepted(message)
         local storyMode = _G.StoryMode
         local suppress = storyMode and storyMode.ShouldSuppressQuestAcceptedSystemMessage
@@ -461,7 +470,7 @@ function System.Create()
             if IsRepeatedLearnedLine(frame, display) then
                 return true
             end
-            return SpaceBeforeX(PREFIX_PLUS .. Palette.white .. T("CHAT_LEARNED_LABEL") .. " |r" .. Palette.purple .. display .. "|r")
+            return LearnedLine(display)
         end
 
         local unlearned = message:match("You have unlearned: (.+)") or message:match("You have unlearned (.+)") or
@@ -471,7 +480,7 @@ function System.Create()
         if unlearned then
             local display = CleanPunctuation(StripBrackets(unlearned))
             display = display:gsub("^a new item: ", ""):gsub("^a new spell: ", ""):gsub("^a new ability: ", "")
-            return SpaceBeforeX(PREFIX_MINUS .. Palette.white .. T("CHAT_UNLEARNED_LABEL") .. " |r" .. Palette.purple .. display .. "|r")
+            return UnlearnedLine(display)
         end
 
         local gainedSkill = plainText:match("[Yy]ou have gained the (.-) skill[%.,!]?%s*$")
@@ -688,6 +697,119 @@ function System.Create()
     function api.GetStandingChanges()
         api.RefreshStandings()
         return standingChanges
+    end
+
+    -- WoW Forever hides "You have learned a new ability: ..." and "You have
+    -- unlearned ..." from addons inside battlegrounds, where changing talents
+    -- brings a line for each spell, but the spellbook stays readable. The book
+    -- is kept as a snapshot; while chat is locked down, each spell that joins
+    -- or leaves it is kept a few seconds so ChatCleanerHiddenLines can
+    -- rewrite a hidden line with it. Outside lockdown the lines are readable
+    -- and style themselves, so the snapshot only follows along.
+    local SPELL_CHANGE_WINDOW_SECONDS = 3
+    -- A loading screen can rebuild the book (and a battleground can add its
+    -- own spells) with no line, so changes this soon after one aren't kept.
+    local SPELL_SETTLE_SECONDS = 5
+    local knownSpells, knownSpellOrder
+    local spellChanges = {}
+    local spellsSettleUntil = 0
+
+    -- The spells in the book by id, and their order: the class's, the active
+    -- specialization's, the general ones and professions, every rank. Nothing
+    -- when the book can't be read.
+    local function ReadSpellBook()
+        local book, enum = C_SpellBook, Enum
+        local bank = enum and enum.SpellBookSpellBank and enum.SpellBookSpellBank.Player
+        local spellType = enum and enum.SpellBookItemType and enum.SpellBookItemType.Spell
+        if not (book and book.GetNumSpellBookSkillLines and book.GetSpellBookSkillLineInfo
+            and book.GetSpellBookItemInfo and bank and spellType) then
+            return nil
+        end
+        local ids, order = {}, {}
+        for lineIndex = 1, ReadableNumber(book.GetNumSpellBookSkillLines()) or 0 do
+            local line = book.GetSpellBookSkillLineInfo(lineIndex)
+            local first = type(line) == "table" and ReadableNumber(line.itemIndexOffset)
+            local count = first and ReadableNumber(line.numSpellBookItems)
+            if count and not line.shouldHide and line.offSpecID == nil then
+                for slot = first + 1, first + count do
+                    local info = book.GetSpellBookItemInfo(slot, bank)
+                    local id = type(info) == "table" and info.itemType == spellType and not info.isOffSpec
+                        and ReadableNumber(info.actionID)
+                    if id and not ids[id] then
+                        ids[id] = true
+                        order[#order + 1] = id
+                    end
+                end
+            end
+        end
+        if order[1] then return ids, order end
+    end
+
+    -- A spell as the game links it in that line: "[Death Mark (Rank 3)]",
+    -- "[Parry (Passive)]" or "[Sprint]".
+    local function SpellChange(kind, spellID, now)
+        local spell = C_Spell
+        local name = spell and spell.GetSpellName and ReadableString(spell.GetSpellName(spellID))
+        if not name or name == "" then return nil end
+        local subtext = spell.GetSpellSubtext and ReadableString(spell.GetSpellSubtext(spellID))
+        local text = (subtext and subtext ~= "") and (name .. " (" .. subtext .. ")") or name
+        return {
+            kind = kind, name = name, time = now,
+            display = "|cff71d5ff|Hspell:" .. spellID .. "|h[" .. text .. "]|h|r",
+        }
+    end
+
+    local function ReadSpells(now)
+        local ids, order = ReadSpellBook()
+        if not ids then return end
+        local before, beforeOrder = knownSpells, knownSpellOrder
+        knownSpells, knownSpellOrder = ids, order
+        if not before or now < spellsSettleUntil or not Utils.InChatLockdown() then return end
+
+        local learned, learnedNames = {}, {}
+        for _, id in ipairs(order) do
+            if not before[id] then
+                local change = SpellChange("learned", id, now)
+                if change then
+                    learned[#learned + 1] = change
+                    learnedNames[change.name] = true
+                end
+            end
+        end
+        -- Unlearned spells first, then learned ones, each in the book's order.
+        -- A spell that gives way to a higher rank of itself isn't announced.
+        for _, id in ipairs(beforeOrder) do
+            if not ids[id] then
+                local change = SpellChange("unlearned", id, now)
+                if change and not learnedNames[change.name] then spellChanges[#spellChanges + 1] = change end
+            end
+        end
+        for _, change in ipairs(learned) do spellChanges[#spellChanges + 1] = change end
+    end
+
+    function api.RefreshSpells()
+        local now = GetTime()
+        while spellChanges[1] and now - spellChanges[1].time > SPELL_CHANGE_WINDOW_SECONDS do
+            table.remove(spellChanges, 1)
+        end
+        pcall(ReadSpells, now)
+    end
+
+    -- Called after a loading screen: the book is read afresh, without lines.
+    function api.SettleSpells()
+        spellsSettleUntil = GetTime() + SPELL_SETTLE_SECONDS
+    end
+
+    -- Recent spells learned or unlearned in lockdown, oldest first:
+    -- { kind = "learned" or "unlearned", name, display, time }.
+    function api.GetSpellChanges()
+        api.RefreshSpells()
+        return spellChanges
+    end
+
+    function api.FormatSpellChange(change)
+        if change.kind == "unlearned" then return UnlearnedLine(change.display) end
+        return LearnedLine(change.display)
     end
 
     -- WoW Forever hides system lines from addons inside battlegrounds, so
