@@ -45,6 +45,10 @@
 --      lines have a hidden stack), so they are emptied as they are added;
 --      failing that, they print every 5 s from 30 s after entering and are
 --      checked after each tick.
+--  10. A guild join, departure or kick, from the guild's event log. A line
+--      still waiting once the rules above had their late pass asks for the
+--      log, and each entry it gained names the waiting line nearest the
+--      ask.
 -- Anything else stays as the game wrote it. Lines are edited with
 -- TransformMessages only: removing them would taint the chat history.
 local _, ns = ...
@@ -68,6 +72,11 @@ local LATE_DEATH_WINDOW = 2.5
 HiddenLines.DEATH_SETTLE_DELAY = DEATH_WINDOW + 0.05
 local SKILL_WINDOW = 1.5
 local STANDING_WINDOW = 1.5
+-- A line still waiting this long after it came asks for the guild log, once
+-- the late pass (START_NOTICE_GRACE) has had it.
+local GUILD_ASK_AGE = 0.35
+-- How long before the ask a guild change's line can have come.
+local GUILD_LINE_WINDOW = 2
 local ENTER_NOTICE_WINDOW = 1.5
 local START_NOTICE_WINDOW = 5
 local START_NOTICE_GRACE = HiddenLines.START_NOTICE_GRACE
@@ -92,6 +101,10 @@ local IsSecret = Carpenter.Secret.IsSecret
 --   FormatSkillRise(rise)
 --   GetStandingChanges()  recent reputation standing changes { name, standing, rose, time }, oldest first
 --   FormatStandingChange(change)
+--   RequestGuildLog()   asks for the guild's event log; true when it did
+--   GetGuildChanges()   guild changes the log named { kind, name, kicker, time }, oldest first;
+--                       time is when the log was asked for
+--   FormatGuildChange(change)
 --   GetQueueChanges()   recent battleground queue changes { kind, name, time }, oldest first
 --   FormatQueueChange(change)
 --   IsHiddenChatEvent(event)  true for the chat events rebuilt here
@@ -444,6 +457,47 @@ function HiddenLines.Create(config)
         return false
     end
 
+    -- Each guild change the log named takes the waiting system line nearest
+    -- to when its asking line came.
+    local function ResolveGuildChanges(frame, lines, Apply)
+        if not (config.GetGuildChanges and config.FormatGuildChange) then return end
+        for _, change in ipairs(config.GetGuildChanges() or {}) do
+            if Claims(change, frame) == 0 then
+                local nearest, nearestGap
+                for _, line in ipairs(lines) do
+                    local before = change.time - line.time
+                    local gap = math.abs(before - GUILD_ASK_AGE)
+                    if not line.resolved and before >= 0 and before <= GUILD_LINE_WINDOW
+                        and (not nearestGap or gap < nearestGap) then
+                        nearest, nearestGap = line, gap
+                    end
+                end
+                if nearest then
+                    change.claims[frame] = 1
+                    Apply(nearest, config.FormatGuildChange(change))
+                end
+            end
+        end
+    end
+
+    -- A system line nothing has explained by now may be a guild line: the
+    -- log is asked for once for it, in whichever windows it shows.
+    local function AskAboutWaitingLines(now)
+        if not config.RequestGuildLog then return end
+        local asking = {}
+        for _, lines in pairs(pendingByFrame) do
+            for _, line in ipairs(lines) do
+                if line.kind == "system" and not line.resolved and not line.guildAsked
+                    and now - line.time >= GUILD_ASK_AGE then
+                    asking[#asking + 1] = line
+                end
+            end
+        end
+        if asking[1] and config.RequestGuildLog() then
+            for _, line in ipairs(asking) do line.guildAsked = true end
+        end
+    end
+
     local function ClaimBattleNotice(line, done, now)
         if not (config.IsForever and config.IsForever()) then return nil end
         local entered, started = battle.enteredAt, battle.startedAt
@@ -502,6 +556,7 @@ function HiddenLines.Create(config)
         for _, line in ipairs(systemLines) do
             if not line.resolved then Apply(line, ClaimBattleNotice(line, done, now)) end
         end
+        ResolveGuildChanges(frame, systemLines, Apply)
 
         local kept = {}
         for _, line in ipairs(lines) do
@@ -532,6 +587,7 @@ function HiddenLines.Create(config)
         for frame, lines in pairs(pendingByFrame) do
             if lines[1] then Resolve(frame, lines, changes, queueChanges, now) end
         end
+        AskAboutWaitingLines(now)
     end
 
     local function IsFromBattlegroundChatFilter()

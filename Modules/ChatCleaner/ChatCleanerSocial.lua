@@ -11,6 +11,7 @@ local T, Trim, GameText = Utils.T, Utils.Trim, Utils.GameText
 local CleanPunctuation = Utils.CleanPunctuation
 local IsSecret = Carpenter.Secret.IsSecret
 local ReadableBool = Carpenter.Secret.ReadableBool
+local ReadableString = Carpenter.Secret.ReadableString
 
 local function Line(color, text)
     return color .. text .. "|r"
@@ -19,6 +20,24 @@ end
 -- A player named in a system line, without the realm.
 local function NoRealm(name)
     return (Trim(name):gsub("%-.*$", ""))
+end
+
+-- "Viper has been kicked out of the guild by Aerwryn.", in the client's
+-- language.
+local GUILD_KICK_PATTERN = Utils.MakeFormatPattern(
+    GameText("ERR_GUILD_REMOVE_SS", "%s has been kicked out of the guild by %s."), nil,
+    { AnchorStart = true, AnchorEnd = true })
+
+local function GuildJoinedLine(name)
+    return Line(Palette.green, NoRealm(name) .. " " .. T("CHAT_JOINED_GUILD"))
+end
+
+local function GuildLeftLine(name)
+    return Line(Palette.red, NoRealm(name) .. " " .. T("CHAT_LEFT_GUILD"))
+end
+
+local function GuildKickedLine(name, kicker)
+    return Line(Palette.red, NoRealm(name) .. " " .. T("CHAT_KICKED_FROM_GUILD", NoRealm(kicker)))
 end
 
 local LOOT_METHOD_NAMES = {
@@ -496,6 +515,100 @@ function Social.Create()
         return Line(Palette.green, T("CHAT_PLAYER_JOINED", change.name))
     end
 
+    -- Retail and WoW Forever hide guild lines ("Viper has been kicked out of
+    -- the guild by Aerwryn.") from addons during chat lockdown, but the
+    -- guild's event log stays readable. When a hidden line nothing else
+    -- explains is waiting, the log is asked for, and each join, departure
+    -- or kick it gained since it was last read names that line. The log is
+    -- read on each loading screen and after each guild line that could be
+    -- read, so what it gained is only what happened since.
+    local GUILD_LOG_ASK_INTERVAL = 1
+    local GUILD_LOG_ANSWER_WAIT = 3
+    local GUILD_CHANGE_KEEP = 5
+    local GUILD_LOG_KINDS = { join = true, quit = true, remove = true }
+    local guildLogCounts
+    local guildLogAskedAt, guildLogAskedForLines = -math.huge, false
+    local guildChanges = {}
+
+    local function AskForGuildLog(forLines)
+        if not (QueryGuildEventLog and IsInGuild and IsInGuild()) then return false end
+        local now = GetTime()
+        if now - guildLogAskedAt < GUILD_LOG_ASK_INTERVAL then return false end
+        guildLogAskedAt, guildLogAskedForLines = now, forLines
+        QueryGuildEventLog()
+        return true
+    end
+
+    -- Reads the log afresh, without naming any line from it.
+    function api.RefreshGuildLog()
+        pcall(AskForGuildLog, false)
+    end
+
+    -- Asks for the log for a hidden line that is still waiting.
+    function api.RequestGuildLog()
+        local ok, asked = pcall(AskForGuildLog, true)
+        return ok and asked
+    end
+
+    -- Each entry once, in log order, with how often the same entry came
+    -- before it.
+    local function ReadGuildLog()
+        local entries, counts = {}, {}
+        for index = 1, GetNumGuildEvents() do
+            local kind, player1, player2, rank = GetGuildEventInfo(index)
+            kind, player1, player2 = ReadableString(kind), ReadableString(player1), ReadableString(player2)
+            if kind then
+                local key = table.concat({ kind, player1 or "", player2 or "", tostring(rank or "") }, "\031")
+                counts[key] = (counts[key] or 0) + 1
+                entries[#entries + 1] = { kind = kind, player1 = player1, player2 = player2, key = key, count = counts[key] }
+            end
+        end
+        return entries, counts
+    end
+
+    -- On GUILD_EVENT_LOG_UPDATE. True when the log named a hidden line's
+    -- cause: an entry it didn't have before, asked for by a waiting line.
+    function api.NoteGuildLog()
+        if not (GetNumGuildEvents and GetGuildEventInfo) then return false end
+        local ok, entries, counts = pcall(ReadGuildLog)
+        if not ok then return false end
+        local before = guildLogCounts
+        guildLogCounts = counts
+        local now = GetTime()
+        local askedAt = guildLogAskedAt
+        local forLines = guildLogAskedForLines and now - askedAt <= GUILD_LOG_ANSWER_WAIT
+        guildLogAskedForLines = false
+        if not (before and forLines) then return false end
+        local found = false
+        for _, entry in ipairs(entries) do
+            if entry.count > (before[entry.key] or 0) and GUILD_LOG_KINDS[entry.kind] then
+                local name, kicker = entry.player1, nil
+                if entry.kind == "remove" then name, kicker = entry.player2, entry.player1 end
+                if name and NoRealm(name) ~= "" and (entry.kind ~= "remove" or (kicker and NoRealm(kicker) ~= "")) then
+                    guildChanges[#guildChanges + 1] = { kind = entry.kind, name = name, kicker = kicker, time = askedAt }
+                    found = true
+                end
+            end
+        end
+        return found
+    end
+
+    -- Guild changes the log named, oldest first: { kind, name, kicker, time },
+    -- time being when the log was asked for.
+    function api.GetGuildChanges()
+        local now = GetTime()
+        while guildChanges[1] and now - guildChanges[1].time > GUILD_CHANGE_KEEP do
+            table.remove(guildChanges, 1)
+        end
+        return guildChanges
+    end
+
+    function api.FormatGuildChange(change)
+        if change.kind == "join" then return GuildJoinedLine(change.name) end
+        if change.kind == "quit" then return GuildLeftLine(change.name) end
+        return GuildKickedLine(change.name, change.kicker)
+    end
+
     local function IsGuildMember(key)
         if not (GetNumGuildMembers and GetGuildRosterInfo) then return false end
         local ok, count = pcall(GetNumGuildMembers)
@@ -658,11 +771,18 @@ function Social.Create()
         if instanceLeave and instanceLeave ~= "" then return Line(Palette.red, T("CHAT_PLAYER_LEFT", instanceLeave)) end
         local guildJoiner = text:match("^(.-)%s+has joined the guild%.?$")
         if guildJoiner and NoRealm(guildJoiner) ~= "" then
-            return Line(Palette.green, NoRealm(guildJoiner) .. " " .. T("CHAT_JOINED_GUILD"))
+            api.RefreshGuildLog()
+            return GuildJoinedLine(guildJoiner)
         end
         local guildLeaver = text:match("^(.-)%s+has left the guild%.?$")
         if guildLeaver and NoRealm(guildLeaver) ~= "" then
-            return Line(Palette.red, NoRealm(guildLeaver) .. " " .. T("CHAT_LEFT_GUILD"))
+            api.RefreshGuildLog()
+            return GuildLeftLine(guildLeaver)
+        end
+        local kicked, kicker = text:match(GUILD_KICK_PATTERN)
+        if kicked and NoRealm(kicked) ~= "" and kicker and NoRealm(kicker) ~= "" then
+            api.RefreshGuildLog()
+            return GuildKickedLine(kicked, kicker)
         end
         local players = text:match("^(%d+)%s+players have joined the battle%.?$")
         if players then return Line(Palette.green, T("CHAT_PLAYERS_JOINED", players)) end

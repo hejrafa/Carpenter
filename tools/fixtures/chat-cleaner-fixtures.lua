@@ -3233,6 +3233,216 @@ do
     issecretvalue = nil
 end
 
+-- Guild joins, departures and kicks: styled when readable, and inside
+-- battlegrounds, where WoW Forever hides them, named from the guild's event
+-- log, which is asked for when a hidden line nothing else explains waits.
+do
+    local function ExpectReadable(message, expected, label)
+        additionalChecks = additionalChecks + 1
+        local _, out = filter(nil, "CHAT_MSG_SYSTEM", message, "")
+        if plain(out) ~= expected then
+            failures[#failures + 1] = "guild lines: " .. label .. ": expected [" .. expected .. "] got [" .. tostring(plain(out)) .. "]"
+        end
+    end
+    ExpectReadable("Viper-II has been kicked out of the guild by Aerwryn Nightshade.",
+        "Viper was kicked from the guild by Aerwryn Nightshade", "a kick names who kicked")
+    ExpectReadable("Viper has joined the guild.", "Viper joined the guild", "a join")
+    ExpectReadable("Viper has left the guild.", "Viper left the guild", "a departure")
+
+    local HIDDEN = {}
+    issecretvalue = function(value) return value == HIDDEN end
+    local inLockdown = true
+    C_ChatInfo = { InChatMessagingLockdown = function() return inLockdown end }
+    local realSystemInfo = ChatTypeInfo.SYSTEM
+    ChatTypeInfo.SYSTEM = { r = 1, g = 1, b = 0, id = 1 }
+    local inGuild = true
+    local log = {
+        { "invite", "Aerwryn Nightshade", "Viper-II" },
+        { "join", "Viper-II" },
+    }
+    local asks = 0
+    IsInGuild = function() return inGuild end
+    QueryGuildEventLog = function() asks = asks + 1 end
+    GetNumGuildEvents = function() return #log end
+    GetGuildEventInfo = function(index)
+        local entry = log[index]
+        return entry[1], entry[2], entry[3], entry[4], 0, 0, 0, 1
+    end
+    local realTimer = C_Timer
+    local timers = {}
+    C_Timer = { After = function(_, callback) timers[#timers + 1] = callback end }
+    local function RunTimers()
+        local due = timers
+        timers = {}
+        for _, callback in ipairs(due) do callback() end
+    end
+
+    local frame1, frame2 = NewHistoryChatFrame(), NewHistoryChatFrame()
+    local realChatFrame1, realChatFrame2, realWindows = ChatFrame1, ChatFrame2, NUM_CHAT_WINDOWS
+    ChatFrame1, ChatFrame2, NUM_CHAT_WINDOWS = frame1, frame2, 2
+
+    local base = 11000
+    local function At(seconds) now = base + seconds end
+    At(0)
+    local feature = registeredChatFeatures[#registeredChatFeatures].feature
+    feature.Enable()
+    local noticeFrame
+    for _, created in ipairs(createdFrames) do
+        if created._events.PLAYER_ENTERING_BATTLEGROUND and created._events.GUILD_EVENT_LOG_UPDATE then
+            noticeFrame = created
+        end
+    end
+    additionalChecks = additionalChecks + 1
+    if not noticeFrame then
+        failures[#failures + 1] = "hidden guild lines: the guild log event should be watched"
+    else
+        local function Fire(event, ...) noticeFrame._scripts.OnEvent(noticeFrame, event, ...) end
+        local function GuildLine()
+            local line = { frame1:Add(HIDDEN), frame2:Add(HIDDEN) }
+            Fire("CHAT_MSG_SYSTEM", HIDDEN)
+            return line
+        end
+        local function Shown(line, index)
+            local frame = index == 2 and frame2 or frame1
+            local text = frame:Text(line[index or 1])
+            if text == HIDDEN then return "<hidden>" end
+            return plain(text)
+        end
+        local function Expect(line, expected, label)
+            for index = 1, 2 do
+                additionalChecks = additionalChecks + 1
+                local got = Shown(line, index)
+                if got ~= expected then
+                    failures[#failures + 1] = "hidden guild lines: " .. label .. " (window " .. index .. "): expected [" ..
+                        expected .. "] got [" .. tostring(got) .. "]"
+                end
+            end
+        end
+        local function ExpectAsks(expected, label)
+            additionalChecks = additionalChecks + 1
+            if asks ~= expected then
+                failures[#failures + 1] = "hidden guild lines: " .. label .. ": expected " .. expected ..
+                    " log requests, got " .. asks
+            end
+        end
+
+        -- A loading screen reads the log, so only what happens after counts.
+        Fire("PLAYER_ENTERING_WORLD")
+        ExpectAsks(1, "a loading screen reads the log")
+        At(0.2)
+        Fire("GUILD_EVENT_LOG_UPDATE")
+
+        -- A kick: the line waits through the late pass, then asks for the log.
+        At(5)
+        local kick = GuildLine()
+        ExpectAsks(1, "a new line doesn't ask at once")
+        At(5.4)
+        RunTimers()
+        ExpectAsks(2, "a line still waiting after the late pass asks for the log")
+        Expect(kick, "<hidden>", "a line waits for the log")
+        log[#log + 1] = { "remove", "Aerwryn Nightshade", "Viper-II" }
+        At(5.6)
+        Fire("GUILD_EVENT_LOG_UPDATE")
+        Expect(kick, "Viper was kicked from the guild by Aerwryn Nightshade", "a kick from the log")
+
+        At(10)
+        local join = GuildLine()
+        At(10.4)
+        RunTimers()
+        log[#log + 1] = { "join", "Newbie" }
+        At(10.5)
+        Fire("GUILD_EVENT_LOG_UPDATE")
+        Expect(join, "Newbie joined the guild", "a join from the log")
+
+        At(15)
+        local quit = GuildLine()
+        At(15.4)
+        RunTimers()
+        log[#log + 1] = { "quit", "Oldtimer" }
+        At(15.5)
+        Fire("GUILD_EVENT_LOG_UPDATE")
+        Expect(quit, "Oldtimer left the guild", "a departure from the log")
+
+        -- The same entry again is new too: someone who rejoins.
+        At(20)
+        local rejoin = GuildLine()
+        At(20.4)
+        RunTimers()
+        log[#log + 1] = { "join", "Newbie" }
+        At(20.5)
+        Fire("GUILD_EVENT_LOG_UPDATE")
+        Expect(rejoin, "Newbie joined the guild", "the same entry twice")
+
+        -- The log read for another reason, as when the guild log is opened,
+        -- names nothing; what it read then doesn't count later.
+        At(25)
+        local other = GuildLine()
+        log[#log + 1] = { "join", "Stranger" }
+        At(25.1)
+        Fire("GUILD_EVENT_LOG_UPDATE")
+        Expect(other, "<hidden>", "a log the line didn't ask for")
+        At(25.4)
+        RunTimers()
+        At(25.5)
+        Fire("GUILD_EVENT_LOG_UPDATE")
+        Expect(other, "<hidden>", "an entry read before the ask")
+
+        -- An answer that comes too late names nothing.
+        At(30)
+        local slow = GuildLine()
+        At(30.4)
+        RunTimers()
+        log[#log + 1] = { "quit", "Stranger" }
+        At(34)
+        Fire("GUILD_EVENT_LOG_UPDATE")
+        Expect(slow, "<hidden>", "a late answer")
+
+        -- A guild line shown readably reads the log again, so its entry isn't
+        -- taken for a hidden line later.
+        At(40)
+        local before = asks
+        ExpectReadable("Oldtimer has joined the guild.", "Oldtimer joined the guild", "a readable join")
+        ExpectAsks(before + 1, "a readable guild line reads the log")
+        log[#log + 1] = { "join", "Oldtimer" }
+        At(40.2)
+        Fire("GUILD_EVENT_LOG_UPDATE")
+        At(45)
+        local unrelated = GuildLine()
+        At(45.4)
+        RunTimers()
+        At(45.5)
+        Fire("GUILD_EVENT_LOG_UPDATE")
+        Expect(unrelated, "<hidden>", "a readable line's entry isn't reused")
+
+        -- Outside a guild, nothing is asked.
+        inGuild = false
+        At(50)
+        before = asks
+        GuildLine()
+        At(50.4)
+        RunTimers()
+        ExpectAsks(before, "no guild, no request")
+        inGuild = true
+
+        -- Out of lockdown, nothing is touched or asked.
+        inLockdown = false
+        At(55)
+        before = asks
+        local outside = GuildLine()
+        At(55.4)
+        RunTimers()
+        ExpectAsks(before, "no request outside lockdown")
+        Expect(outside, "<hidden>", "nothing changes outside lockdown")
+    end
+
+    feature.Disable()
+    C_Timer = realTimer
+    ChatFrame1, ChatFrame2, NUM_CHAT_WINDOWS = realChatFrame1, realChatFrame2, realWindows
+    ChatTypeInfo.SYSTEM = realSystemInfo
+    C_ChatInfo, IsInGuild, QueryGuildEventLog, GetNumGuildEvents, GetGuildEventInfo = nil, nil, nil, nil, nil
+    issecretvalue = nil
+end
+
 -- Retail and Forever: Blizzard code prints through AddMessage and keeps
 -- running, so the line is edited after it is added rather than replacing
 -- AddMessage, which would taint that code.

@@ -247,6 +247,9 @@ local hiddenLines = HiddenLines.Create({
     FormatSkillRise = systemFormatter.FormatSkillRise,
     GetStandingChanges = systemFormatter.GetStandingChanges,
     FormatStandingChange = systemFormatter.FormatStandingChange,
+    RequestGuildLog = socialFormatter.RequestGuildLog,
+    GetGuildChanges = socialFormatter.GetGuildChanges,
+    FormatGuildChange = socialFormatter.FormatGuildChange,
     GetQueueChanges = systemFormatter.GetQueueChanges,
     FormatQueueChange = systemFormatter.FormatQueueChange,
     IsActive = function()
@@ -357,6 +360,10 @@ groupNoticeFrame:SetScript("OnEvent", function(_, event, arg1)
     elseif event == "GROUP_JOINED" then
         hiddenLines.GroupJoined(socialFormatter.GroupSetupLines())
         UpdateHiddenLines()
+    elseif event == "GUILD_EVENT_LOG_UPDATE" then
+        if socialFormatter.NoteGuildLog() then
+            UpdateHiddenLines()
+        end
     elseif event == "UPDATE_BATTLEFIELD_STATUS" then
         systemFormatter.RefreshQueues()
         NameShownQueueLines()
@@ -366,6 +373,7 @@ groupNoticeFrame:SetScript("OnEvent", function(_, event, arg1)
         -- a loading screen starts the roster afresh.
         if event == "PLAYER_ENTERING_WORLD" then
             hiddenLines.LeftBattleground()
+            socialFormatter.RefreshGuildLog()
         end
         socialFormatter.NoteGroupRoster(event == "PLAYER_ENTERING_WORLD")
         UpdateHiddenLines()
@@ -376,7 +384,7 @@ local GROUP_NOTICE_EVENTS = {
     "PLAYER_ENTERING_WORLD", "GROUP_ROSTER_UPDATE", "PARTY_LEADER_CHANGED", "UNIT_HEALTH", "UNIT_FLAGS",
     "UNIT_NAME_UPDATE", "CHAT_MSG_SYSTEM",
     "CHAT_MSG_BG_SYSTEM_NEUTRAL", "PLAYER_ENTERING_BATTLEGROUND", "GROUP_JOINED", "PLAYER_DEAD",
-    "UPDATE_BATTLEFIELD_STATUS",
+    "UPDATE_BATTLEFIELD_STATUS", "GUILD_EVENT_LOG_UPDATE",
 }
 
 Carpenter:RegisterFeature("chatCleanerEnabled", {
