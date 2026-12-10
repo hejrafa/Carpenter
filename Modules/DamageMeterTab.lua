@@ -1160,8 +1160,6 @@ end
 -- =========================
 -- The arrow's menu: the meter type, how the numbers read, and a reset.
 local function SetupMenu(_, rootDescription)
-    if rootDescription.SetTag then rootDescription:SetTag("MENU_CARPENTER_DAMAGE_METER_TAB") end
-
     local function IsTypeSelected(meterType) return SelectedType() == meterType end
     local function IsNumbersSelected(key) return SelectedNumbers() == key end
 
@@ -1192,8 +1190,6 @@ end
 -- The segment button's menu, as the game's own: each encounter it keeps,
 -- oldest first, then the current and overall segments.
 local function SetupSegmentMenu(_, rootDescription)
-    if rootDescription.SetTag then rootDescription:SetTag("MENU_CARPENTER_DAMAGE_METER_TAB_SEGMENTS") end
-
     local function IsEncounterSelected(sessionID) return state.sessionID == sessionID end
     local function IsSessionSelected(sessionType)
         return state.sessionID == nil and SelectedSession() == sessionType
@@ -1214,10 +1210,9 @@ local function SetupSegmentMenu(_, rootDescription)
 end
 
 local function IsMenuOpen()
-    for _, button in ipairs({ menuButton, segmentButton }) do
-        if button and button.IsMenuOpen and button:IsMenuOpen() == true then return true end
-    end
-    return false
+    local PopupMenu = Carpenter.PopupMenu
+    if not PopupMenu then return false end
+    return PopupMenu.IsOpen(menuButton) or PopupMenu.IsOpen(segmentButton)
 end
 
 -- Both buttons show and fade together.
@@ -1346,9 +1341,12 @@ end
 -- right. Not a child of the chat window, which wouldn't draw it out in the
 -- button column; it shows and hides with the tab instead. Its name is how
 -- Hide Chat Buttons finds it, so the mouse on it keeps the chat buttons up.
+-- The menu is Carpenter's own: one of the game's menus opened from here
+-- leaves its taint on the frames the game's unit menus are built from.
 local function CreateColumnButton(name, setupMenu, tooltipText)
-    local ok, button = pcall(CreateFrame, "DropdownButton", name, UIParent)
-    if not ok or not button or not button.SetupMenu then return nil end
+    local PopupMenu = Carpenter.PopupMenu
+    if not PopupMenu then return nil end
+    local button = CreateFrame("Button", name, UIParent)
     button:SetSize(MENU_BUTTON_WIDTH, MENU_BUTTON_HEIGHT)
     button:SetNormalAtlas("chatframe-button-up")
     button:SetPushedAtlas("chatframe-button-down")
@@ -1356,10 +1354,7 @@ local function CreateColumnButton(name, setupMenu, tooltipText)
     -- Its own fade, not the chat window's on top of it.
     button:SetIgnoreParentAlpha(true)
 
-    if AnchorUtil and AnchorUtil.CreateAnchor and button.SetMenuAnchor then
-        button:SetMenuAnchor(AnchorUtil.CreateAnchor("BOTTOMLEFT", button, "TOPRIGHT", 0, 0))
-    end
-    button:SetupMenu(setupMenu)
+    PopupMenu.Attach(button, setupMenu, "BOTTOMLEFT", "TOPRIGHT", 0, 0)
     button:HookScript("OnEnter", function(self)
         if not GameTooltip then return end
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")

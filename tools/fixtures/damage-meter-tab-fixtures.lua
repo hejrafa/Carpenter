@@ -58,6 +58,7 @@ local function NewFontString(parent)
         self.text = string.format(format, unpack(args, 1, select("#", ...)))
     end
     function fontString:SetTextColor(r, g, b) self.color = { r, g, b } end
+    function fontString:GetStringWidth() return #(self.text or "") * 7 end
     return fontString
 end
 
@@ -81,11 +82,16 @@ local function AddFrameMethods(frame)
         function texture:SetColorTexture(r, g, b, a) self.colorTexture = { r, g, b, a } end
         function texture:SetTexture(file) self.file = file end
         function texture:SetBlendMode(mode) self.blendMode = mode end
-        function texture:SetAtlas(atlas) self.atlas = atlas end
+        function texture:SetAllPoints(target) self.allPoints = target or self.parent end
+        function texture:SetAtlas(atlas, useAtlasSize)
+            self.atlas = atlas
+            if useAtlasSize then self.width, self.height = 16, 16 end
+        end
         function texture:SetDesaturated(desaturated) self.desaturated = desaturated end
         function texture:SetVertexColor(r, g, b) self.vertexColor = { r, g, b } end
         return texture
     end
+    function frame:SetClampedToScreen(clamped) self.clamped = clamped end
     function frame:GetEffectiveAlpha()
         local parent = self.parent
         if self.ignoreParentAlpha or not (parent and parent.GetEffectiveAlpha) then return self.alpha end
@@ -109,17 +115,15 @@ local menuButtons = {}
 CreateFrame = function(frameType, frameName, parent, template)
     local frame = AddFrameMethods(H.Frame({ name = frameName, parent = parent, objectType = frameType }))
     H.createdFrames[#H.createdFrames + 1] = frame
-    if frameType == "Button" or frameType == "DropdownButton" then
+    -- The game's menus taint the frames its unit menus are built from.
+    if frameType == "DropdownButton" then error("the tab should not use the game's dropdown menus") end
+    if frameType == "Button" then
         frame.mouseEnabled = true
         function frame:SetNormalAtlas(atlas) self.normalAtlas = atlas end
         function frame:SetPushedAtlas(atlas) self.pushedAtlas = atlas end
         function frame:SetHighlightAtlas(atlas) self.highlightAtlas = atlas end
     end
-    if frameType == "DropdownButton" then
-        if template ~= nil then error("unexpected template " .. tostring(template)) end
-        function frame:SetupMenu(generator) self.generator = generator end
-        function frame:IsMenuOpen() return self.menuOpen == true end
-        function frame:SetMenuAnchor(anchor) self.menuAnchor = anchor end
+    if frameName and frameName:match("^CarpenterDamageMeterTab.*Button$") then
         menuButtons[#menuButtons + 1] = frame
     end
     if template == "MinimalScrollBar" then
@@ -147,7 +151,7 @@ CreateFrame = function(frameType, frameName, parent, template)
         function frame:IsThumbMouseDown() return self.thumbDown == true end
         -- An arrow moves one pan extent.
         function frame:ScrollStepInDirection(direction) self:SetScrollPercentage(self.percentage + direction * self.panExtent) end
-    elseif template ~= nil and frameType ~= "DropdownButton" then
+    elseif template ~= nil then
         error("unexpected template " .. tostring(template))
     end
     return frame
@@ -155,7 +159,6 @@ end
 H.installHooks()
 H.installTimers("immediate")
 UIParent = AddFrameMethods(H.Frame({ name = "UIParent" }))
-AnchorUtil = { CreateAnchor = function(...) return { ... } end }
 local knownAtlases = { ["friendslist-categorybutton-arrow-down"] = true }
 C_Texture = { GetAtlasInfo = function(atlas) if knownAtlases[atlas] then return {} end end }
 local shiftDown = false
@@ -410,7 +413,9 @@ H.carpenter({
     L = {},
 })
 H.load("Core/HoverFade.lua", ns)
+H.load("Core/PopupMenu.lua", ns)
 H.load("Modules/DamageMeterTab.lua", ns)
+local PopupMenu = Carpenter.PopupMenu
 local feature = H.features.damageMeterTabEnabled
 if not feature then fail("the Damage Meter Tab did not register its feature") end
 local Tab = ns.Private.DamageMeterTab
@@ -761,10 +766,11 @@ QuickJoinToastButton.alpha = 1
 Tick()
 assertEqual(button.alpha, 1, "the menu button should show with the chat buttons")
 QuickJoinToastButton.alpha = 0
-button.menuOpen = true
+button.scripts.OnMouseDown(button, "LeftButton")
+assertTrue(PopupMenu.IsOpen(button), "a click on the menu button should open its menu")
 Tick()
 assertEqual(button.alpha, 1, "the menu button should stay while its menu is open")
-button.menuOpen = false
+PopupMenu.Close()
 -- Without the social button it follows whichever chat button still shows.
 QuickJoinToastButton.shown = false
 channelColumn.shown, channelColumn.alpha, ChatFrameChannelButton.alpha = true, 0.5, 1
@@ -800,34 +806,21 @@ QuickJoinToastButton.alpha = 0.4
 Tick()
 assertEqual(segment.alpha, 0.4, "the segment button should fade with the arrow")
 QuickJoinToastButton.alpha = 0
-segment.menuOpen = true
+segment.scripts.OnMouseDown(segment, "LeftButton")
+assertTrue(PopupMenu.IsOpen(segment), "a click on the segment button should open its menu")
 Tick()
 assertEqual(button.alpha, 1, "an open segment menu should keep the arrow up")
 assertEqual(segment.alpha, 1, "an open segment menu should keep its button up")
-segment.menuOpen = false
+PopupMenu.Close()
 QuickJoinToastButton.alpha = 1
 Tick()
 
 -- The arrow's menu picks the type and how numbers read, and resets the
 -- data; the segment button's picks the segment.
-local function Description(store)
-    local description = { items = store }
-    function description:SetTag() end
-    function description:CreateButton(text, callback)
-        local item = { kind = "button", text = text, callback = callback, items = {} }
-        store[#store + 1] = item
-        return Description(item.items)
-    end
-    function description:CreateRadio(text, isSelected, setSelected, data)
-        store[#store + 1] = { kind = "radio", text = text, isSelected = isSelected, setSelected = setSelected, data = data }
-    end
-    function description:CreateDivider() store[#store + 1] = { kind = "divider" } end
-    return description
-end
 local function OpenMenu(owner)
-    local items = {}
-    owner.generator(owner, Description(items))
-    return items
+    local description = PopupMenu.Describe(owner)
+    if not description then fail("the button should have a menu") end
+    return description.items
 end
 local function FindItem(items, text, kind)
     for _, item in ipairs(items) do
