@@ -23,6 +23,7 @@ local stateKeys = {
     autoTrackQuestWatches = true,
     blankLuaErrorTraceLog = true,
     blockedActionLog = true,
+    cooldownViewerTaintLog = true,
     damageMeterTabAlpha = true,
     damageMeterTabNumbers = true,
     damageMeterTabSession = true,
