@@ -23,6 +23,7 @@ function Options.Create(context)
     local ShowAutoRepairOptions = SideLogic.AutoRepairOptions or context.ShowAutoRepairOptions
     local ShowWorldMapOptions = SideLogic.WorldMapOptions or context.ShowWorldMapOptions
     local ShowExplorerModeOptions = SideLogic.ExplorerModeOptions or context.ShowExplorerModeOptions
+    local ShowHideKeybindsOptions = SideLogic.HideKeybindsOptions or context.ShowHideKeybindsOptions
 
     local function Description(key)
         local text = L[key] or key
@@ -91,6 +92,7 @@ function Options.Create(context)
                     key = "hideKeybindsEnabled",
                     label = L.OPTION_HIDE_KEYBINDS or "Hide Keybind Text",
                     description = Description("DESC_HIDE_KEYBINDS"),
+                    sideLogic = ShowHideKeybindsOptions,
                     image = GetSettingsImage("keybind.png"),
                 },
                 {

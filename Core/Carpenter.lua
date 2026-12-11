@@ -12,6 +12,7 @@ local defaults = {
     -- Action Bars
     hideMacroNamesEnabled = false,
     hideKeybindsEnabled = false,
+    shortKeybindsEnabled = false,
     actionBarFaderEnabled = false,
     actionBarRangeEnabled = false,
     procGlowEnabled = false,

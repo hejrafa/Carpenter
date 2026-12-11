@@ -177,6 +177,9 @@ function Sidebar.Create(context)
         if _G["CP_ExplorerMode_CombatFade"] then
             _G["CP_ExplorerMode_CombatFade"]:Hide()
         end
+        if _G["CP_HideKeybinds_Short"] then
+            _G["CP_HideKeybinds_Short"]:Hide()
+        end
         if _G["CP_AutoRepair_GuildFunds"] then
             _G["CP_AutoRepair_GuildFunds"]:Hide()
         end
@@ -488,6 +491,32 @@ function Sidebar.Create(context)
         end
     end
 
+    local function ShowHideKeybindsOptions()
+        ShowSideContent()
+
+        if not _G["CP_HideKeybinds_Short"] then
+            local cb = CreateFrame("CheckButton", "CP_HideKeybinds_Short", sideContent, "InterfaceOptionsCheckButtonTemplate")
+            cb:SetPoint("TOPLEFT", 0, 0)
+            SetCheckboxLabel(cb, L.OPTION_HIDE_KEYBINDS_SHORT or "Shorten Instead of Hiding")
+            cb:SetScript("OnClick", function(self)
+                if CarpenterDB then
+                    CarpenterDB.shortKeybindsEnabled = self:GetChecked()
+                    UpdateReloadButton()
+                    local hideUIElements = ns.Private.HideUIElements
+                    if hideUIElements and hideUIElements.Refresh then
+                        hideUIElements.Refresh()
+                    end
+                end
+            end)
+        end
+
+        local checkbox = _G["CP_HideKeybinds_Short"]
+        if checkbox then
+            checkbox:Show()
+            checkbox:SetChecked(CarpenterDB and CarpenterDB.shortKeybindsEnabled)
+        end
+    end
+
     local function ShowFilterOptions()
         ShowSideContent()
         if not _G["CP_Filter_TradeBots"] then
@@ -541,6 +570,7 @@ function Sidebar.Create(context)
             AutoRepairOptions = ShowAutoRepairOptions,
             WorldMapOptions = ShowWorldMapOptions,
             ExplorerModeOptions = ShowExplorerModeOptions,
+            HideKeybindsOptions = ShowHideKeybindsOptions,
         },
         ShowCarrotSlots = ShowCarrotSlots,
         ShowMacroPreviews = ShowMacroPreviews,
@@ -550,6 +580,7 @@ function Sidebar.Create(context)
         ShowAutoRepairOptions = ShowAutoRepairOptions,
         ShowWorldMapOptions = ShowWorldMapOptions,
         ShowExplorerModeOptions = ShowExplorerModeOptions,
+        ShowHideKeybindsOptions = ShowHideKeybindsOptions,
         ShowFilterOptions = ShowFilterOptions,
         ShowChatCleanerOptions = ShowChatCleanerOptions,
         ShowPoisonWarningOptions = ShowPoisonWarningOptions,
