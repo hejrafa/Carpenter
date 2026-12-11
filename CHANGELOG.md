@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.9.8
+
+- New in Hide Keybind Text's side panel on Classic Era, TBC and WoW Forever: Shorten Instead of Hiding. Keybinds stay on your action buttons, only shorter: each modifier becomes one capital letter, and mouse buttons, the mouse wheel and num pad keys take a letter or two. It reads the same in every language.
+- On WoW Forever, opening a Damage Meter Tab menu no longer makes the game block parts of unit frames' right-click menus, such as target markers and the range checks behind Trade and Inspect, and blame Carpenter. The tab's menus are now Carpenter's own, in the game's menu art.
+- Chat Cleaner writes guild kicks as "Koji was kicked from the guild by Tynande" in red.
+- Inside battlegrounds on WoW Forever, where the game hides these lines from addons, Chat Cleaner now also tidies reputation changes ("+ Friendly: Frostwolf Clan", with a minus when a standing falls), guild joins, departures and kicks, and the spells you learn and unlearn when you change talents.
+
 ## 1.9.7
 
 - New in Explorer Mode's side panel: Stay Faded in Combat. With it on, a fight no longer brings the HUD back, and neither does the health you lost in it, so the HUD stays faded while you recover. Hovering a frame still shows it.
