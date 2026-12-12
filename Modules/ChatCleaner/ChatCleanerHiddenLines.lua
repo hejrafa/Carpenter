@@ -14,7 +14,9 @@
 --      a line.
 --   3. A reputation standing change ("You are now Friendly with ..."), from
 --      the faction whose standing changed within a moment of it (standings
---      stay readable): the waiting system line nearest it.
+--      stay readable): the waiting system line nearest it. A PvP rank
+--      reached on Forever ("You have reached Rank 5.") the same way, from
+--      the rank that rose.
 --   4. A spell learned or unlearned ("You have learned a new ability:
 --      ...", a line for each spell when talents change), from the spell that
 --      joined or left the spellbook within a moment of it (the book stays
@@ -76,6 +78,7 @@ local LATE_DEATH_WINDOW = 2.5
 HiddenLines.DEATH_SETTLE_DELAY = DEATH_WINDOW + 0.05
 local SKILL_WINDOW = 1.5
 local STANDING_WINDOW = 1.5
+local RANK_WINDOW = 1.5
 local SPELL_WINDOW = 1.5
 -- A line still waiting this long after it came asks for the guild log, once
 -- the late pass (START_NOTICE_GRACE) has had it.
@@ -106,6 +109,8 @@ local IsSecret = Carpenter.Secret.IsSecret
 --   FormatSkillRise(rise)
 --   GetStandingChanges()  recent reputation standing changes { name, standing, rose, time }, oldest first
 --   FormatStandingChange(change)
+--   GetRankRises()      recent PvP rank rises { rank, time }, oldest first
+--   FormatRankRise(rise)
 --   GetSpellChanges()   spells recently learned or unlearned { kind, name, display, time }, oldest first
 --   FormatSpellChange(change)
 --   RequestGuildLog()   asks for the guild's event log; true when it did
@@ -272,7 +277,7 @@ function HiddenLines.Create(config)
         end
     end
 
-    -- Each change (a standing or a spell) names the waiting system line
+    -- Each change (a standing, a rank or a spell) names the waiting system line
     -- nearest it that this window hasn't had named yet; changes at the same
     -- moment take the lines in their order. The changes are only read while a
     -- line waits.
@@ -556,6 +561,7 @@ function HiddenLines.Create(config)
         ResolveSkillLines(frame, skillLines, Apply)
         ResolveNearestLines(frame, systemLines, config.GetStandingChanges, config.FormatStandingChange,
             STANDING_WINDOW, Apply)
+        ResolveNearestLines(frame, systemLines, config.GetRankRises, config.FormatRankRise, RANK_WINDOW, Apply)
         ResolveNearestLines(frame, systemLines, config.GetSpellChanges, config.FormatSpellChange, SPELL_WINDOW, Apply)
         ResolveOwnDeath(frame, systemLines, miscLines, Apply, now)
         ResolveGroupSetup(frame, systemLines, Apply)

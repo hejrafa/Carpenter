@@ -576,6 +576,13 @@ function System.Create()
             change.standing .. ": |r" .. Palette.bluePurple .. change.name .. "|r")
     end
 
+    -- One of the game's strings, in its female form for a female character.
+    local function PlayerText(key)
+        local female = UnitSex and ReadableNumber(UnitSex("player")) == 3 and _G[key .. "_FEMALE"]
+        local text = type(female) == "string" and female or _G[key]
+        if type(text) == "string" and text ~= "" then return text end
+    end
+
     -- WoW Forever hides "You are now Friendly with Frostwolf Clan." from
     -- addons inside battlegrounds, but standings stay readable. Like a skill
     -- rank, each standing that changes is kept a few seconds so
@@ -632,10 +639,7 @@ function System.Create()
         end
         local reputation = C_Reputation
         if reputation and reputation.IsMajorFaction and reputation.IsMajorFaction(factionID) then return nil end
-        local key = "FACTION_STANDING_LABEL" .. standing
-        local female = UnitSex and ReadableNumber(UnitSex("player")) == 3 and _G[key .. "_FEMALE"]
-        local label = type(female) == "string" and female or _G[key]
-        if type(label) == "string" and label ~= "" then return label end
+        return PlayerText("FACTION_STANDING_LABEL" .. standing)
     end
 
     local function NoteStanding(factionID, name, standing, now)
@@ -697,6 +701,98 @@ function System.Create()
     function api.GetStandingChanges()
         api.RefreshStandings()
         return standingChanges
+    end
+
+    -- WoW Forever's PvP rank, the renown level of its Rank Points. "You have
+    -- reached Rank 5." comes from the server, so no game string holds its
+    -- wording. Inside battlegrounds the line is hidden from addons but the
+    -- rank stays readable, so a rank that rises is kept a few seconds for
+    -- ChatCleanerHiddenLines, like a standing.
+    local RANK_POINTS_FACTION_ID = 2800
+    local RANK_RISE_WINDOW_SECONDS = 3
+    -- Enum.PvPRanks.Rank_1: the title strings also count the old dishonorable ranks.
+    local FIRST_RANK_TITLE = 5
+    local RANK_EVENTS = {
+        CHAT_MSG_SYSTEM = true, CHAT_MSG_COMBAT_FACTION_CHANGE = true, CHAT_MSG_COMBAT_HONOR_GAIN = true,
+    }
+    local pvpRank, pvpRankRoseAt
+    local rankRises = {}
+
+    local function ReadRank()
+        local factions = C_MajorFactions
+        if not (factions and factions.GetMajorFactionProgressionInfo) then return nil end
+        local ok, info = pcall(factions.GetMajorFactionProgressionInfo, RANK_POINTS_FACTION_ID)
+        return ok and type(info) == "table" and ReadableNumber(info.renownLevel) or nil
+    end
+
+    -- A loading screen starts over: a new season lowers the rank.
+    function api.SettleRank()
+        pvpRank = ReadRank()
+    end
+
+    -- Only a single step up is a rise; a jump is the game's data arriving late.
+    function api.RefreshRank()
+        local now = GetTime()
+        while rankRises[1] and now - rankRises[1].time > RANK_RISE_WINDOW_SECONDS do
+            table.remove(rankRises, 1)
+        end
+        local rank = ReadRank()
+        if not rank or (pvpRank and rank <= pvpRank) then return end
+        if pvpRank and rank == pvpRank + 1 then
+            rankRises[#rankRises + 1] = { rank = rank, time = now }
+            pvpRankRoseAt = now
+        end
+        pvpRank = rank
+    end
+
+    -- Recent rank rises, oldest first: { rank, time }.
+    function api.GetRankRises()
+        api.RefreshRank()
+        return rankRises
+    end
+
+    -- "+ Rank 5: First Sergeant", in the words of the game's own rank page.
+    function api.FormatRankRise(rise)
+        local label = Utils.GameText("PVP_RANK_NUMBER", "Rank %d"):format(rise.rank)
+        local side = UnitFactionGroup and ReadableString((UnitFactionGroup("player"))) == "Alliance" and 1 or 0
+        local title = PlayerText("PVP_RANK_" .. (FIRST_RANK_TITLE + rise.rank - 1) .. "_" .. side)
+        if not title then return SpaceBeforeX(PREFIX_PLUS .. Palette.white .. label .. "|r") end
+        return SpaceBeforeX(PREFIX_PLUS .. Palette.white .. label .. ": |r" .. Palette.yellow .. title .. "|r")
+    end
+
+    -- Whether the text names this rank as the game does ("Rang 5"), not as
+    -- part of a longer number.
+    local function NamesRank(text, rank)
+        local label = Utils.GameText("PVP_RANK_NUMBER", nil)
+        if not label then return false end
+        local first, last = text:find(label:format(rank), 1, true)
+        return first ~= nil and not text:sub(first - 1, first - 1):find("%d") and not text:sub(last + 1, last + 1):find("%d")
+    end
+
+    -- In other languages the line is told by the rank it names: the one just
+    -- reached, or the next when the game reports it after the line. Spells
+    -- and players with a rank or level in their line are links.
+    local function RankInLine(message)
+        local rank = tonumber(message:match("^You have reached Rank (%d+)[%.!]?%s*$"))
+        if rank or not pvpRank or message:find("|H", 1, true) then return rank end
+        if NamesRank(message, pvpRank + 1) then return pvpRank + 1 end
+        if pvpRankRoseAt and GetTime() - pvpRankRoseAt <= RANK_RISE_WINDOW_SECONDS and NamesRank(message, pvpRank) then
+            return pvpRank
+        end
+    end
+
+    function api.FormatRankMessage(event, message)
+        if not RANK_EVENTS[event] or type(message) ~= "string" then return nil end
+        api.RefreshRank()
+        local rank = RankInLine(message)
+        if not rank then return nil end
+        -- A readable line speaks for itself, so no hidden line repeats it.
+        -- Each chat window asks in turn, so the rank stays recent for them.
+        if not pvpRank or rank >= pvpRank then pvpRank, pvpRankRoseAt = rank, GetTime() end
+        for index = #rankRises, 1, -1 do
+            if rankRises[index].rank <= rank then table.remove(rankRises, index) end
+        end
+        return api.FormatRankRise({ rank = rank })
     end
 
     -- WoW Forever hides "You have learned a new ability: ..." and "You have

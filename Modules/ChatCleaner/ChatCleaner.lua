@@ -38,6 +38,7 @@ local FormatExperienceMessage = systemFormatter.FormatExperienceMessage
 local FormatQuestProgressMessage = systemFormatter.FormatQuestProgressMessage
 local FormatLevelUpRewardMessage = systemFormatter.FormatLevelUpRewardMessage
 local FormatReputationMessage = systemFormatter.FormatReputationMessage
+local FormatRankMessage = systemFormatter.FormatRankMessage
 local FormatQueueNotice = systemFormatter.FormatQueueNotice
 local FormatSkillMessage = systemFormatter.FormatSkillMessage
 local ClaimVisibleSkillRise = systemFormatter.ClaimVisibleSkillRise
@@ -97,6 +98,7 @@ local FILTER_STEPS = {
     function(event, _, plain)
         if IsLevelUpRewardEvent(event) then return FormatLevelUpRewardMessage(plain) end
     end,
+    function(event, msg) return FormatRankMessage(event, msg) end,
     function(event, msg, plain)
         if event ~= "CHAT_MSG_SYSTEM" then return nil end
         return FormatQuestProgressMessage(event, msg, plain) or FormatSystemSocialMessage(plain)
@@ -247,6 +249,8 @@ local hiddenLines = HiddenLines.Create({
     FormatSkillRise = systemFormatter.FormatSkillRise,
     GetStandingChanges = systemFormatter.GetStandingChanges,
     FormatStandingChange = systemFormatter.FormatStandingChange,
+    GetRankRises = systemFormatter.GetRankRises,
+    FormatRankRise = systemFormatter.FormatRankRise,
     GetSpellChanges = systemFormatter.GetSpellChanges,
     FormatSpellChange = systemFormatter.FormatSpellChange,
     RequestGuildLog = socialFormatter.RequestGuildLog,
@@ -310,12 +314,14 @@ skillRankFrame:SetScript("OnEvent", function(_, event, arg1)
     end
 end)
 
--- Keeps the reputation standing snapshot current the same way. The hidden
--- system line's own passes look for a new standing too, in case the game
--- reports it after the line.
+-- Keeps the reputation standing and PvP rank snapshots current the same way.
+-- The hidden system line's own passes look for a new one too, in case the
+-- game reports it after the line.
 local standingFrame = CreateFrame("Frame")
-standingFrame:SetScript("OnEvent", function()
+standingFrame:SetScript("OnEvent", function(_, event)
+    if event == "PLAYER_ENTERING_WORLD" then systemFormatter.SettleRank() end
     systemFormatter.RefreshStandings()
+    systemFormatter.RefreshRank()
     if hiddenLines.HasPending() then
         UpdateHiddenLines()
     end
@@ -414,6 +420,7 @@ Carpenter:RegisterFeature("chatCleanerEnabled", {
         end
         systemFormatter.RefreshSkillRanks()
         systemFormatter.RefreshStandings()
+        systemFormatter.SettleRank()
         systemFormatter.RefreshSpells()
         socialFormatter.NoteGroupRoster(true)
         systemFormatter.RefreshQueues()

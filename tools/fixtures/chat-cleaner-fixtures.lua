@@ -3233,6 +3233,152 @@ do
     issecretvalue = nil
 end
 
+-- "You have reached Rank 5." on WoW Forever, readable and hidden. The server
+-- sends its wording, so other languages are told by the rank it names.
+do
+    local HIDDEN = {}
+    issecretvalue = function(value) return value == HIDDEN end
+    local inLockdown = false
+    C_ChatInfo = { InChatMessagingLockdown = function() return inLockdown end }
+    local realSystemInfo, realFaction = ChatTypeInfo.SYSTEM, UnitFactionGroup
+    ChatTypeInfo.SYSTEM = { r = 1, g = 1, b = 0, id = 1 }
+    local rankStrings = {
+        PVP_RANK_NUMBER = "Rank %d", PVP_RANK_9_0 = "First Sergeant", PVP_RANK_9_1 = "Sergeant Major",
+        PVP_RANK_10_0 = "Stone Guard", PVP_RANK_10_0_FEMALE = "Stone Guard (her)", PVP_RANK_11_0 = "Blood Guard",
+    }
+    for key, text in pairs(rankStrings) do _G[key] = text end
+    local side, sex, rank = "Horde", 2, 4
+    UnitFactionGroup = function() return side end
+    UnitSex = function() return sex end
+    C_MajorFactions = {
+        GetMajorFactionProgressionInfo = function(factionID)
+            if factionID == 2800 and rank then return { renownLevel = rank } end
+        end,
+    }
+    local realTimer = C_Timer
+    local timers = {}
+    C_Timer = { After = function(_, callback) timers[#timers + 1] = callback end }
+    local function RunTimers()
+        local due = timers
+        timers = {}
+        for _, callback in ipairs(due) do callback() end
+    end
+    local frame1, frame2 = NewHistoryChatFrame(), NewHistoryChatFrame()
+    local realChatFrame1, realChatFrame2, realWindows = ChatFrame1, ChatFrame2, NUM_CHAT_WINDOWS
+    ChatFrame1, ChatFrame2, NUM_CHAT_WINDOWS = frame1, frame2, 2
+    local base = 9200
+    local function At(seconds) now = base + seconds end
+    At(0)
+    local feature = registeredChatFeatures[#registeredChatFeatures].feature
+    feature.Enable()
+    local hiddenLines = ns.Private.ChatCleaner.HiddenLines
+    local standingFrame, noticeFrame
+    for _, created in ipairs(createdFrames) do
+        if created._events.UPDATE_FACTION then standingFrame = created end
+        if created._events.PLAYER_ENTERING_BATTLEGROUND and created._events.UNIT_HEALTH then noticeFrame = created end
+    end
+
+    local function Check(got, expected, label)
+        additionalChecks = additionalChecks + 1
+        if got ~= expected then
+            failures[#failures + 1] = "rank: " .. label .. ": expected [" .. tostring(expected) .. "] got [" .. tostring(got) .. "]"
+        end
+    end
+    local function Filtered(message, event)
+        local _, text = filter(nil, event or "CHAT_MSG_SYSTEM", message, "")
+        return plain(text)
+    end
+    local function FactionsChanged(event) standingFrame._scripts.OnEvent(standingFrame, event or "UPDATE_FACTION") end
+    local function HiddenLine()
+        local line = { frame1:Add(HIDDEN), frame2:Add(HIDDEN) }
+        noticeFrame._scripts.OnEvent(noticeFrame, "CHAT_MSG_SYSTEM", HIDDEN)
+        return line
+    end
+    local function ExpectHidden(line, expected, label)
+        for index, frame in ipairs({ frame1, frame2 }) do
+            local text = frame:Text(line[index])
+            Check(text == HIDDEN and "<hidden>" or plain(text), expected, label .. " (window " .. index .. ")")
+        end
+    end
+
+    -- The line as it came, before the game reports the new rank.
+    At(1)
+    Check(Filtered("You have reached Rank 5."), "+ Rank 5: First Sergeant", "the line names the rank's title")
+    Check(Filtered("You have reached Rank 5."), "+ Rank 5: First Sergeant", "a second chat window shows the same")
+    Check(Filtered("You have reached Rank 5.", "CHAT_MSG_SAY"), "You have reached Rank 5.", "a player saying it keeps their words")
+    side = "Alliance"
+    Check(Filtered("You have reached Rank 5."), "+ Rank 5: Sergeant Major", "the Alliance has its own titles")
+    side = "Horde"
+    PVP_RANK_9_0 = nil
+    Check(Filtered("You have reached Rank 5."), "+ Rank 5", "a rank without a title")
+    PVP_RANK_9_0 = rankStrings.PVP_RANK_9_0
+
+    -- Its rank, reported late and in a battleground, isn't named again.
+    inLockdown = true
+    At(1.2)
+    rank = 5
+    FactionsChanged()
+    local afterShown = HiddenLine()
+    At(1.7)
+    RunTimers()
+    ExpectHidden(afterShown, "<hidden>", "a rank shown readably isn't repeated on a hidden line")
+
+    -- Hidden in a battleground: the rank rises just before the line, or is
+    -- found by the line's late pass.
+    At(10)
+    rank, sex = 6, 3
+    FactionsChanged()
+    At(10.05)
+    ExpectHidden(HiddenLine(), "+ Rank 6: Stone Guard (her)", "a rank reported just before the line")
+    sex = 2
+    At(20)
+    local waiting = HiddenLine()
+    ExpectHidden(waiting, "<hidden>", "a line waits while the rank hasn't risen")
+    rank = 7
+    At(20.4)
+    RunTimers()
+    ExpectHidden(waiting, "+ Rank 7: Blood Guard", "a rank found by the late pass")
+
+    -- Data arriving late, or a new season's lower rank, is no rise.
+    At(30)
+    rank = nil
+    FactionsChanged("PLAYER_ENTERING_WORLD")
+    rank = 7
+    FactionsChanged()
+    rank = 0
+    FactionsChanged("PLAYER_ENTERING_WORLD")
+    rank = 7
+    FactionsChanged()
+    local settled = HiddenLine()
+    At(34)
+    hiddenLines.Update()
+    ExpectHidden(settled, "<hidden>", "a loading screen brings no rise")
+
+    -- Another language: the rank just reached, or the next one when the game
+    -- reports it after the line.
+    inLockdown = false
+    PVP_RANK_NUMBER = "Rang %d"
+    At(40)
+    Check(Filtered("Ihr habt Rang 8 erreicht."), "+ Rang 8", "the next rank's name tells the line")
+    Check(Filtered("Ihr habt Rang 8 erreicht."), "+ Rang 8", "the second window's, too")
+    At(50)
+    rank = 9
+    FactionsChanged()
+    Check(Filtered("Ihr habt Rang 9 erreicht."), "+ Rang 9", "a rank reported before the line")
+    At(60)
+    Check(Filtered("Ihr habt Rang 9 erwähnt."), "Ihr habt Rang 9 erwähnt.", "a rank reached long ago isn't news")
+    Check(Filtered("Ihr habt Rang 100 erreicht."), "Ihr habt Rang 100 erreicht.", "part of a longer number is no rank")
+    Check(Filtered("Erlernt: |Hspell:1|h[Finsterer Stoß (Rang 10)]|h"):find("^%+ Rang") == nil, true, "a linked spell's rank isn't the player's")
+
+    feature.Disable()
+    C_Timer = realTimer
+    ChatFrame1, ChatFrame2, NUM_CHAT_WINDOWS = realChatFrame1, realChatFrame2, realWindows
+    ChatTypeInfo.SYSTEM, UnitFactionGroup = realSystemInfo, realFaction
+    C_ChatInfo, C_MajorFactions, UnitSex = nil, nil, nil
+    for key in pairs(rankStrings) do _G[key] = nil end
+    issecretvalue = nil
+end
+
 -- Changing talents inside a battleground brings a "You have learned ..." or
 -- "You have unlearned ..." line for each spell, which WoW Forever hides as
 -- well. Each is rewritten in the chat history from the spell that joined or
