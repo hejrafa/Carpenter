@@ -176,8 +176,9 @@ addonFrame:SetScript("OnEvent", function(self, event, unit)
     elseif event == "BAG_UPDATE_COOLDOWN" then
         MarkDirty(0.5, true)
     elseif event == "GET_ITEM_INFO_RECEIVED" then
+        -- A new item's data arrived: it can go into the macros now.
         self:UnregisterEvent(event)
-        MarkDirty(2.0, true)
+        MarkDirty(0.5, true)
     elseif event == "SPELL_UPDATE_COOLDOWN" then
         MarkDirty(0.5, true)
     elseif event == "ZONE_CHANGED_NEW_AREA" then

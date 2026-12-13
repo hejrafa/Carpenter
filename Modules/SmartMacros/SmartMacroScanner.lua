@@ -61,6 +61,9 @@ local function GetSlotItem(bag, slot)
         classID = classID or instantClassID
         subClassID = subClassID or instantSubClassID
     end
+    -- No data yet: just traded or looted, and the game hasn't sent it. The
+    -- link still carries the name, but the tooltip is empty until it arrives.
+    local infoPending = name == nil
     name = name or GetNameFromLink(itemLink)
     link = link or itemLink
     icon = icon or texture
@@ -78,6 +81,7 @@ local function GetSlotItem(bag, slot)
         icon = icon,
         classID = classID,
         subClassID = subClassID,
+        infoPending = infoPending,
     }
 end
 
@@ -146,13 +150,12 @@ local function GetBestItems(debugOutput)
         local numSlots = GetNumSlots and GetNumSlots(bag) or 0
         for slot = 1, numSlots do
             local item = GetSlotItem(bag, slot)
+            -- Its level and tooltip aren't known yet: scan again once they are.
+            if item and item.infoPending then
+                needsItemInfoRetry = true
             -- Battleground rations and the like only count where they work.
-            if item and item.reqLevel <= playerLevel
+            elseif item and item.reqLevel <= playerLevel
                 and (not Data.IsUsableHere or Data.IsUsableHere(item.itemID)) then
-                if not item.name then
-                    needsItemInfoRetry = true
-                end
-
                 if Classifier.IsPotentialItem and Classifier.IsPotentialItem(item) then
                     local tooltipData = Tooltip.Read and Tooltip.Read(bag, slot, item) or { text = "" }
                     local spellText = Tooltip.GetSpellText and Tooltip.GetSpellText(item) or ""

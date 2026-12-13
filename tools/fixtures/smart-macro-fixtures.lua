@@ -478,6 +478,47 @@ do
     itemInfoByID[20062], itemInfoByID[20066] = nil, nil
     GetRealZoneText, C_Map = nil, nil
     fixtureCount = fixtureCount + 8
+
+    -- A mage's food traded over: the game sends its data a moment after it
+    -- lands in the bags. The macro takes it as soon as the data arrives.
+    local sweetRoll = { name = "Conjured Sweet Roll", itemLevel = 45, reqLevel = 45, itemType = "Consumable", itemSubType = "Food & Drink", classID = 0, subClassID = 5 }
+    tooltipByItemID[8076] = {
+        text = "conjured item use: restores 2,584 health over 30 sec. must remain seated while eating. requires level 45",
+        useText = "use: restores 2,584 health over 30 sec. must remain seated while eating.",
+        isFoodAndDrink = true,
+        isConjured = true,
+    }
+    -- The frame of the module loaded last, after the reload above.
+    addonFrame = createdFrames[#createdFrames]
+    bagSlots[0][6] = { itemID = 8076, count = 20, link = "|Hitem:8076::::::::|h[Conjured Sweet Roll]|h" }
+    bagSlots[0][7] = nil
+    RunUpdate()
+    if macros.CarpenterFood ~= "Roasted Quail" then
+        failures[#failures + 1] = "item data: food without its data yet shouldn't be picked, got " .. tostring(macros.CarpenterFood)
+    end
+    if not addonFrame.events.GET_ITEM_INFO_RECEIVED then
+        failures[#failures + 1] = "item data: a bag item without its data should wait for it to arrive"
+    end
+
+    itemInfoByID[8076] = sweetRoll
+    now = now + 10
+    addonFrame.OnEvent(addonFrame, "GET_ITEM_INFO_RECEIVED", 8076, true)
+    if not deferred then
+        failures[#failures + 1] = "item data: its arrival should schedule a rescan"
+    else
+        local callback = deferred
+        deferred = nil
+        callback()
+    end
+    if macros.CarpenterFood ~= "Conjured Sweet Roll" then
+        failures[#failures + 1] = "item data: the conjured food should go into the macro once its data arrives, got " .. tostring(macros.CarpenterFood)
+    end
+    if addonFrame.events.GET_ITEM_INFO_RECEIVED then
+        failures[#failures + 1] = "item data: with every item known, stop waiting for item data"
+    end
+    bagSlots[0][6] = nil
+    itemInfoByID[8076], tooltipByItemID[8076] = nil, nil
+    fixtureCount = fixtureCount + 5
 end
 
 -- =========================
