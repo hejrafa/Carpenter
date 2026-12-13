@@ -324,7 +324,7 @@ function System.Create()
         end
         if faction and amount then
             faction = CleanPunctuation(StripBrackets(faction))
-            return SpaceBeforeX(PREFIX_PLUS .. Palette.white .. amount .. " " .. T("CHAT_REPUTATION_LABEL") .. " |r" .. Palette.bluePurple .. faction .. "|r")
+            return SpaceBeforeX(PREFIX_PLUS .. Palette.white .. amount .. " " .. T("CHAT_REPUTATION_LABEL") .. " |r" .. Palette.purple .. faction .. "|r")
         end
 
         faction, amount = repMsg:match("Your reputation with (.-) has decreased by (%d+)")
@@ -334,7 +334,7 @@ function System.Create()
         if not faction then faction, amount = repMsg:match("(.-) reputation decreased by (%d+)") end
         if faction and amount then
             faction = CleanPunctuation(StripBrackets(faction))
-            return SpaceBeforeX(PREFIX_MINUS .. Palette.white .. amount .. " " .. T("CHAT_REPUTATION_LABEL") .. " |r" .. Palette.bluePurple .. faction .. "|r")
+            return SpaceBeforeX(PREFIX_MINUS .. Palette.white .. amount .. " " .. T("CHAT_REPUTATION_LABEL") .. " |r" .. Palette.purple .. faction .. "|r")
         end
 
         return nil
@@ -348,14 +348,14 @@ function System.Create()
     end
 
     local function JoinedQueueText(name)
-        return SpaceBeforeX(PREFIX_PLUS .. Palette.white .. T("CHAT_JOINED_QUEUE_LABEL") .. " |r" .. Palette.queue .. name .. "|r")
+        return SpaceBeforeX(PREFIX_PLUS .. Palette.white .. T("CHAT_JOINED_QUEUE_LABEL") .. " |r" .. Palette.blue .. name .. "|r")
     end
 
     local function LeftQueueText(name)
         if not name then
             return SpaceBeforeX(PREFIX_MINUS .. Palette.white .. T("CHAT_LEFT_QUEUE") .. "|r")
         end
-        return SpaceBeforeX(PREFIX_MINUS .. Palette.white .. T("CHAT_LEFT_QUEUE_LABEL") .. " |r" .. Palette.queue .. name .. "|r")
+        return SpaceBeforeX(PREFIX_MINUS .. Palette.white .. T("CHAT_LEFT_QUEUE_LABEL") .. " |r" .. Palette.blue .. name .. "|r")
     end
 
     -- How far before a queue change its line can come (a probe's log): a
@@ -573,7 +573,7 @@ function System.Create()
     -- "+ Friendly: Frostwolf Clan", or "−" when the standing fell.
     function api.FormatStandingChange(change)
         return SpaceBeforeX((change.rose == false and PREFIX_MINUS or PREFIX_PLUS) .. Palette.white ..
-            change.standing .. ": |r" .. Palette.bluePurple .. change.name .. "|r")
+            change.standing .. ": |r" .. Palette.purple .. change.name .. "|r")
     end
 
     -- One of the game's strings, in its female form for a female character.

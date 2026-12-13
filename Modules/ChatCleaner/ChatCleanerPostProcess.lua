@@ -24,7 +24,7 @@ for _, entry in ipairs({
     { "CHAT_RAID_LEADER_GET", "[RL]" }, { "CHAT_RAID_GET", "[R]" },
     { "CHAT_INSTANCE_CHAT_LEADER_GET", "[IL]" }, { "CHAT_INSTANCE_CHAT_GET", "[I]" },
     { "CHAT_GUILD_GET", "[G]" }, { "CHAT_OFFICER_GET", "[O]" },
-    { "CHAT_RAID_WARNING_GET", "|cffff0000!|r" },
+    { "CHAT_RAID_WARNING_GET", Palette.red .. "!|r" },
 }) do
     local tag = _G[entry[1]]
     local label = type(tag) == "string" and tag:match("%[(.-)%]")

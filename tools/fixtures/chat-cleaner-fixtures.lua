@@ -235,7 +235,7 @@ local fixtures = {
         event = "CHAT_MSG_SYSTEM",
         message = "Gorb Garnsson has left the battle.",
         expectPlain = "Gorb Garnsson left",
-        requireColor = "|cffff0000",
+        requireColor = "|cffff4040",
     },
     {
         name = "batched battleground leaves list",
@@ -243,7 +243,7 @@ local fixtures = {
         event = "CHAT_MSG_SYSTEM",
         message = "2 players have left the battle: Gorb Garnsson, Peti Lucko",
         expectPlain = "Gorb Garnsson, Peti Lucko left",
-        requireColor = "|cffff0000",
+        requireColor = "|cffff4040",
     },
     {
         name = "batched battleground leave count",
@@ -251,7 +251,7 @@ local fixtures = {
         event = "CHAT_MSG_SYSTEM",
         message = "5 players have left the battle.",
         expectPlain = "5 players left",
-        requireColor = "|cffff0000",
+        requireColor = "|cffff4040",
     },
     {
         name = "player links keep original color",
@@ -833,7 +833,7 @@ local fixtures = {
         event = "CHAT_MSG_SYSTEM",
         message = "You have joined the queue for Warsong Gulch.",
         expectPlain = "+ Joined the queue: Warsong Gulch",
-        requireColor = "|cff80b0ffWarsong Gulch|r",
+        requireColor = "|cff4e96f7Warsong Gulch|r",
     },
     {
         name = "joined the queue names a battleground the old list didn't know",
@@ -858,7 +858,7 @@ local fixtures = {
         event = "CHAT_MSG_SYSTEM",
         message = "|cff71d5ff|Hdeath:42|h[You died.]|h",
         expectPlain = "You died",
-        requireColor = "|cffff0000|Hdeath:42|hYou died|h|r",
+        requireColor = "|cffff4040|Hdeath:42|hYou died|h|r",
     },
     {
         name = "a new raid keeps its line",
@@ -919,7 +919,7 @@ local fixtures = {
         event = "CHAT_MSG_BG_SYSTEM_NEUTRAL",
         message = "The battle for Warsong Gulch begins in 1 minute.",
         expectPlain = "Warsong Gulch begins in 1 minute",
-        requireColor = "|cff80b0ffWarsong Gulch|r",
+        requireColor = "|cff4e96f7Warsong Gulch|r",
     },
     {
         name = "battle countdown: the last seconds drop the war cry",
@@ -977,11 +977,20 @@ local fixtures = {
     },
     {
         name = "flag: taken, Forever and Eye of the Storm",
-        event = "CHAT_MSG_BG_SYSTEM_HORDE",
+        event = "CHAT_MSG_BG_SYSTEM_ALLIANCE",
         message = "Tynande Timpa has taken the flag!",
         expectPlain = "Tynande Timpa took the flag",
         -- No color of its own: the line keeps the announcer's for that side.
         rejectColor = "|c",
+    },
+    {
+        name = "flag: taken by the Horde, in Chat Cleaner's red",
+        event = "CHAT_MSG_BG_SYSTEM_HORDE",
+        message = "Tynande Timpa has taken the flag!",
+        expectPlain = "Tynande Timpa took the flag",
+        -- The Horde announcer's red is a shade off the yell red the rest of
+        -- Chat Cleaner's red lines use, so it takes that one.
+        requireColor = "|cffff4040Tynande Timpa took the flag|r",
     },
     {
         name = "flag: dropped, Forever and Eye of the Storm",
@@ -1126,7 +1135,7 @@ local fixtures = {
         event = "CHAT_MSG_COMBAT_HONOR_GAIN",
         message = "You have been awarded 5 arena points.",
         expectPlain = "+ 5 arena points",
-        requireColor = "|cff00ccff",
+        requireColor = "|cff00aeef",
     },
     {
         name = "generic reward: a server's own reward line",
@@ -2652,7 +2661,7 @@ do
         -- Found by the next pass when not as it's added.
         local warningLine = frame1:AddChat(HIDDEN, "CHAT_MSG_RAID_WARNING", ChatArgs("inc mid", "Brick", 9))
         hiddenLines.Update()
-        ExpectChat(warningLine, "! Brick: inc mid", "a hidden raid warning is rebuilt", "|cffff0000!|r ")
+        ExpectChat(warningLine, "! Brick: inc mid", "a hidden raid warning is rebuilt", "|cffff4040!|r ")
 
         -- With chat timestamps on, the line starts with one, as the game's do.
         ChatFrameUtil = { GetTimestampFormat = function() return "%H:%M " end }
@@ -4047,7 +4056,7 @@ do
     for _, line in ipairs({ "You have been removed from the group.", "You have been removed from the raid." }) do
         local removed = social.FormatSystemSocialMessage(line)
         additionalChecks = additionalChecks + 1
-        if removed ~= "|cffff0000Removed from the group|r" then
+        if removed ~= "|cffff4040Removed from the group|r" then
             failures[#failures + 1] = "group: being removed should be red, got [" .. tostring(removed) .. "]"
         end
     end
@@ -4189,7 +4198,7 @@ do
         "|cffffffff|Hplayer:Bob:3:SAY|h[Bob]|h says: anyone got 20 honor?|r",
         "|cffff80ff|Hplayer:Bob:4:WHISPER|h[Bob]|h whispers: I need 1500 Honor Points for the shoulders|r",
         "|cffff80ff|HBNplayer:Bob:5:6:BN_WHISPER:Bob|h[Bob]|h whispers: 3 honor points left|r",
-        "|cffff0000Herald yells: The victors earn 300 Honor Points!|r",
+        "|cffff4040Herald yells: The victors earn 300 Honor Points!|r",
         "|cffffffff|Hplayer:Bob:7:SAY|h[Bob]|h says: Foo dies, honorable kill (3 Honor Points)|r",
     }
     for _, line in ipairs(chatLines) do

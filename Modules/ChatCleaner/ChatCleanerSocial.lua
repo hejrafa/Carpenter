@@ -152,7 +152,8 @@ local function BattleTarget(text)
 end
 
 -- Without a color of its own, the line keeps the announcer's: the side's
--- color for what a side does.
+-- color for what a side does. The Horde's red is a shade off Chat Cleaner's
+-- red, the game's yell red, so its lines take that one instead.
 local function FormatBattleEvent(plainSys)
     local text = Trim(plainSys):gsub("[%s!%.]+$", "")
     for _, entry in ipairs(BATTLE_EVENT_PATTERNS) do
@@ -169,7 +170,7 @@ local function FormatBattleEvent(plainSys)
     end
 end
 
-local function FormatBattleAnnouncement(plainSys)
+local function FormatBattleAnnouncement(event, plainSys)
     local name, wait
     for _, pattern in ipairs(BATTLE_COUNTDOWN_PATTERNS) do
         name, wait = plainSys:match(pattern)
@@ -179,7 +180,7 @@ local function FormatBattleAnnouncement(plainSys)
         wait, name = plainSys:match("^(%d+ %a+) until the [Bb]attle for (.-) begins")
     end
     if name and name ~= "" then
-        local battle = Line(Palette.queue, name) .. Palette.white
+        local battle = Line(Palette.blue, name) .. Palette.white
         return Line(Palette.white, T("CHAT_BATTLE_BEGINS_IN", battle, wait))
     end
     wait = plainSys:match(UNNAMED_COUNTDOWN_PATTERN)
@@ -193,13 +194,15 @@ local function FormatBattleAnnouncement(plainSys)
     for _, pattern in ipairs(BATTLE_START_PATTERNS) do
         name = plainSys:match(pattern)
         if name and name ~= "" then
-            return Line(Palette.white, T("CHAT_BATTLE_BEGUN", Line(Palette.queue, name) .. Palette.white))
+            return Line(Palette.white, T("CHAT_BATTLE_BEGUN", Line(Palette.blue, name) .. Palette.white))
         end
     end
     for _, pattern in ipairs(UNNAMED_START_PATTERNS) do
         if plainSys:find(pattern) then return Line(Palette.white, T("CHAT_BATTLE_HAS_BEGUN")) end
     end
-    return FormatBattleEvent(plainSys)
+    local text = FormatBattleEvent(plainSys)
+    if text and event == "CHAT_MSG_BG_SYSTEM_HORDE" then return Line(Palette.red, text) end
+    return text
 end
 
 -- The game's own words for each loot method, by its Classic name, its
@@ -655,7 +658,7 @@ function Social.Create()
             if left and left ~= "" then
                 return Line(Palette.red, T("CHAT_PLAYER_LEFT", left))
             end
-            local announcement = FormatBattleAnnouncement(plainSys)
+            local announcement = FormatBattleAnnouncement(event, plainSys)
             if announcement then return announcement end
         end
 
@@ -713,19 +716,19 @@ function Social.Create()
             if away == "" or away:lower() == "afk" then return Line(Palette.orange, T("CHAT_AFK")) end
             return Line(Palette.orange, T("CHAT_AFK_WITH_MESSAGE", away))
         end
-        if text:find("^You are now Busy") then return Line(Palette.darkorange, T("CHAT_BUSY")) end
+        if text:find("^You are now Busy") then return Line(Palette.orange, T("CHAT_BUSY")) end
         if text:find("^You are now flagged for PvP combat") then return Line(Palette.red, T("CHAT_FLAGGED_PVP")) end
         if lower:find("feel rested", 1, true) and lower:find("you", 1, true) then
-            return Line(Palette.restedBar, T("CHAT_RESTED"))
+            return Line(Palette.blue, T("CHAT_RESTED"))
         end
         -- WoW Forever says "You are no longer rested." where the other clients
         -- say "You feel normal."
         if (lower:find("feel normal", 1, true) and lower:find("you", 1, true)) or text:find("^You are no longer rested%.?$") then
-            return Line(Palette.normalBar, T("CHAT_NORMAL"))
+            return Line(Palette.epic, T("CHAT_NORMAL"))
         end
         local home = text:match("^(.+) is now your home%.?$")
         if home then
-            return Palette.white .. T("CHAT_HOME_LABEL") .. " |r" .. Line(Palette.queue, CleanPunctuation(home))
+            return Palette.white .. T("CHAT_HOME_LABEL") .. " |r" .. Line(Palette.blue, CleanPunctuation(home))
         end
 
         if text:find("Ready Check", 1, true) and text:find("failed", 1, true) then
@@ -757,7 +760,7 @@ function Social.Create()
             local total = 25
             done = done and tonumber(done) or total - tonumber(remaining)
             done = math.max(0, math.min(total, done))
-            return Line(Palette.restedBar, done .. "/" .. total) .. " " .. Line(Palette.white, T("CHAT_DAILY_QUESTS_TODAY"))
+            return Line(Palette.blue, done .. "/" .. total) .. " " .. Line(Palette.white, T("CHAT_DAILY_QUESTS_TODAY"))
         end
 
         local tradeTarget = text:match("^You have requested to trade with%s+(.-)%.?$")

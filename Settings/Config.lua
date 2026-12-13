@@ -92,7 +92,7 @@ function Carpenter_OpenConfig()
         if UIErrorsFrame and UIErrorsFrame.AddMessage then
             UIErrorsFrame:AddMessage(combatMessage, 1, 0.1, 0.1, 1)
         else
-            print("|cffff0000Carpenter:|r " .. combatMessage)
+            print("|cffff4040Carpenter:|r " .. combatMessage)
         end
         return
     end

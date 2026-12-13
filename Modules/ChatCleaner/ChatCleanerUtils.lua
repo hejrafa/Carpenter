@@ -12,27 +12,25 @@ local PATTERN_MAGIC = "([%^%$%(%)%%%.%[%]%*%+%-%?])"
 
 -- Chat Cleaner's palette, after Goldpaw's ChatCleaner
 -- (github.com/GoldpawsStuff/ChatCleaner): gray + and − signs, white amounts
--- and labels, and an accent for each kind of thing named.
+-- and labels, and an accent for each kind of thing named. An accent near
+-- one of the game's own chat, item or link colors is that color exactly, so
+-- a styled line never sits a shade off the game's lines beside it.
 local Colors = ns.Private.Colors
 local Palette = {
     gray         = Colors.gray.colorCode,     -- "+" and "−" signs, counts
     white        = Colors.white.colorCode,    -- amounts, labels, loot and roll words
     palered      = Colors.palered.colorCode,  -- money lost
-    offwhite     = "|cfff0f0f0",              -- group lines with no group color
     yellow       = "|cffffd200",              -- quests, friends, the top level
     green        = "|cff00ff00",              -- joins, bare loot items
-    orange       = "|cffff8000",
-    darkorange   = "|cffff6600",
-    red          = "|cffff0000",              -- the game's red, as on its Horde battleground lines
-    purple       = "|cffb794f4",              -- skill and spell names
+    orange       = "|cffff8000",              -- away, busy, ready checks
+    red          = "|cffff4040",              -- departures and deaths: the game's yell red
+    purple       = "|cff8080ff",              -- skill, spell and faction names: the game's reputation color
     transmog     = "|cffff80ff",              -- Blizzard's appearance collection pink
-    bluePurple   = "|cff9d8cff",              -- reputation factions
     teal         = "|cff00ccaa",              -- discovered zones
-    queue        = "|cff80b0ff",              -- battleground and queue names
-    cyan         = "|cff00ccff",              -- generic rewards
+    blue         = "|cff4e96f7",              -- battleground and queue names, rested
+    cyan         = "|cff00aeef",              -- generic rewards: the game's Alliance battleground blue
+    epic         = "|cffa335ee",              -- the epic item purple, for "Normal" beside rested's blue
     auctionHouse = "|cffffb347",              -- buyer found, auction created
-    restedBar    = "|cff3399ff",              -- the XP bar's rested and normal blues
-    normalBar    = "|cff9940ff",
 }
 Utils.Palette = Palette
 Utils.PREFIX_PLUS = Palette.gray .. "+|r "
@@ -164,7 +162,7 @@ end
 
 -- The party or raid chat color, for group lines like "X joins".
 function Utils.GroupColor()
-    return Utils.ChatTypeColor(IsInRaid() and "RAID" or "PARTY", Palette.offwhite)
+    return Utils.ChatTypeColor(IsInRaid() and "RAID" or "PARTY", Palette.white)
 end
 
 function Utils.GuildColor()
