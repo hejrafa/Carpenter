@@ -88,11 +88,16 @@ local function Load(clientFlags, options)
     function EquipCursorItem(invSlot)
         local from = world.cursor
         if not from then fail("EquipCursorItem without an item on the cursor") end
+        world.cursor = nil
+        -- The game turned it down: the item goes back to its bag.
+        if world.refuseEquips then return end
         local incoming = world.bags[from.slot]
         world.bags[from.slot] = world.equipped[invSlot]
         world.equipped[invSlot] = incoming
-        world.cursor = nil
         world.equips = world.equips + 1
+        if world.frame and world.frame.OnEvent then
+            world.frame:OnEvent("PLAYER_EQUIPMENT_CHANGED", invSlot)
+        end
     end
     function GetInventoryItemID(_, invSlot) return world.equipped[invSlot] end
     function GetRealZoneText() return world.zone end
@@ -244,6 +249,20 @@ expect(world.equipped[14], ROSE, "no swap in combat")
 world.combat = false
 Fire("PLAYER_REGEN_ENABLED")
 expect(world.equipped[14], TOKEN, "swap back after combat")
+
+-- A fight that starts at the dismount, before combat shows here: the game
+-- turns the swap down, and it goes through once the fight is over.
+Mount()
+world.refuseEquips = true
+Dismount()
+expect(world.equipped[14], ROSE, "the swap the game turned down left the Rose on")
+expect(CarpenterDB.autoCarrotWorn and CarpenterDB.autoCarrotWorn[world.guid], TOKEN, "and the trinket from before is still remembered")
+world.combat = true
+Fire("UNIT_MODEL_CHANGED", "player")
+world.combat, world.refuseEquips = false, false
+Fire("PLAYER_REGEN_ENABLED")
+expect(world.equipped[14], TOKEN, "after the fight the trinket from before goes back on")
+expect(CarpenterDB.autoCarrotWorn, nil, "and the ride is forgotten")
 
 -- =========================
 -- Putting the right trinket back

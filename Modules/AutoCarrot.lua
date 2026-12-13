@@ -359,8 +359,14 @@ local function SwapTrinket()
                 EquipCursorItem(targetSlot)
                 pendingSwapBack = false
                 lastSwapTime = now
+                -- The ride ends once the slot shows the trinket back. The
+                -- game turns the swap down when a fight starts at the
+                -- dismount, before combat shows here; then the next event
+                -- tries again, after combat at the latest.
+                confirmed = false
+            else
+                Remember(nil)
             end
-            Remember(nil)
         elseif not isMounted then
             -- Off the mount without Carpenter's trinket on: the ride is
             -- over, so nothing is left to put back.
