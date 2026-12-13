@@ -134,10 +134,13 @@ function UnitClass(unit)
     if unit == "player" then return "Warrior", "WARRIOR" end
     return nil, nil
 end
+-- Items the client knows by name alone, as a bare "Loot: <name>" needs.
+local itemQualityByName = { ["Sealed Artisan's Writ"] = 3 }
 function GetItemInfo(item)
     if type(item) == "string" then
         local name = item:match("|h%[(.-)%]|h") or item:match("%[(.-)%]")
         if name then return name, item, 2 end
+        if itemQualityByName[item] then return item, nil, itemQualityByName[item] end
     end
     return nil, nil, nil
 end
@@ -425,6 +428,30 @@ local fixtures = {
         message = "|cff00ff00Loot:|r Disciple's Robe of the Eagle",
         expectPlain = "Loot + Disciple's Robe of the Eagle",
         requireColors = { "|cffff7f00Loot|r", "|cff00ff00Disciple's Robe of the Eagle|r" },
+    },
+    {
+        name = "roll start keeps the item's link in its quality's color",
+        path = "post",
+        event = "CHAT_MSG_LOOT",
+        -- LOOT_ROLL_STARTED, "|HlootHistory:%d|h[Loot]|h: %s", with a rare item.
+        message = "|HlootHistory:12|h[Loot]|h: |cff0070dd|Hitem:999::::::::60:::::|h[Sealed Artisan's Writ]|h|r",
+        expectPlain = "Loot + Sealed Artisan's Writ",
+        requireColor = "|cff0070dd|Hitem:999::::::::60:::::|hSealed Artisan's Writ|h|r",
+    },
+    {
+        name = "bare loot item takes the quality the client knows for it",
+        path = "post",
+        event = "CHAT_MSG_LOOT",
+        message = "Loot: Sealed Artisan's Writ",
+        expectPlain = "Loot + Sealed Artisan's Writ",
+        requireColor = "|cff0070ddSealed Artisan's Writ|r",
+    },
+    {
+        name = "bare loot filter item takes the quality the client knows for it",
+        event = "CHAT_MSG_LOOT",
+        message = "Loot: Sealed Artisan's Writ",
+        expectPlain = "Loot + Sealed Artisan's Writ",
+        requireColor = "|cff0070ddSealed Artisan's Writ|r",
     },
     {
         name = "colored bare loot post-process item",

@@ -203,9 +203,12 @@ function Loot.Create(config)
         return Loot.GetGroupLootPlayerName(message, groupLootPatterns, author)
     end
 
+    -- A bare item name, as "Loot: Malachite" gives it, in the quality the
+    -- client knows for it; a count after it doesn't take part in the lookup.
     local function StyleBareLootDisplay(display)
         if not display or display == "" or display:find("|Hitem:", 1, true) then return display end
-        return Palette.green .. display .. "|r"
+        local name = display:gsub("%s*|c%x%x%x%x%x%x%x%x%(%d+%)|r$", "")
+        return Utils.BareItemColor(name) .. display .. "|r"
     end
 
     local function CleanRollActionText(text)

@@ -191,6 +191,24 @@ function Utils.RemoveLinkBrackets(text)
     return (text:gsub("(|H.-|h)%[(.-)%]|h", "%1%2|h"))
 end
 
+-- The first item link in a line as the game wrote it, with its quality's
+-- color code: "|cff0070dd|Hitem:...|h[Name]|h|r".
+function Utils.GetColoredItemLinkFromMessage(text)
+    if not text or type(text) ~= "string" then return nil end
+    return text:match("(|c%x%x%x%x%x%x%x%x|Hitem:[^|]+|h[^|]*|h|r)")
+end
+
+-- The color of an item named without a link: its quality's where the
+-- client knows the item by that name, else uncommon green.
+function Utils.BareItemColor(name)
+    if GetItemInfo and type(name) == "string" and name ~= "" then
+        local _, _, quality = GetItemInfo(name)
+        local color = type(quality) == "number" and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[quality]
+        if color then return Utils.ColorCode(color.r, color.g, color.b) end
+    end
+    return Palette.green
+end
+
 function Utils.GetItemLinkFromMessage(text)
     if not text or type(text) ~= "string" then return nil end
     return text:match("(|Hitem:[^|]+|h%[[^%]]*%]|h)") or text:match("(|Hitem:[^|]+|h[^|]*|h)")

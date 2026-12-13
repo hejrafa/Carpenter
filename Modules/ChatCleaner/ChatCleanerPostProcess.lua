@@ -261,9 +261,14 @@ function PostProcess.Create(config)
         return nil
     end
 
-    local function StyleBareLootItem(item)
+    -- The item a "Loot:" line names. The roll's start, "[Loot]: <item>",
+    -- names it by its link, which keeps its quality's color; a bare name
+    -- takes the quality the client knows for it.
+    local function StyleBareLootItem(item, text)
+        local link = Utils.GetColoredItemLinkFromMessage(text)
+        if link then return link end
         if not item or item == "" or item:find("|Hitem:", 1, true) then return item end
-        return Palette.green .. item .. "|r"
+        return Utils.BareItemColor(item) .. item .. "|r"
     end
 
     local function StyledLootName(name)
@@ -325,7 +330,7 @@ function PostProcess.Create(config)
         if item == "" then return nil end
 
         local lootLabelColor = Utils.LootLineColor("CHAT_MSG_LOOT")
-        return lootLabelColor .. "Loot|r " .. Utils.PREFIX_PLUS .. StyleBareLootItem(item)
+        return lootLabelColor .. "Loot|r " .. Utils.PREFIX_PLUS .. StyleBareLootItem(item, text)
     end
 
     local function FormatHardcoreDeathMessage(plainText)
