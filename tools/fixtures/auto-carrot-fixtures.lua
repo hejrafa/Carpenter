@@ -5,7 +5,9 @@
 -- and Carrot on a Stick while riding across a zone border. Classic Era only
 -- uses Carrot; TBC prefers a soulbound Riding Crop. What was worn before
 -- mounting survives a reload, and with nothing to put back the slot gets the
--- first trinket of its Trinket Drawer.
+-- first trinket of its Trinket Drawer. Only Carpenter's own swap is undone:
+-- a mount speed trinket put on by hand stays, and a slot changed by hand
+-- during a ride is left alone until the dismount.
 
 local repo = arg and arg[1] or "."
 if repo:sub(-1) == "/" then repo = repo:sub(1, -2) end
@@ -264,7 +266,7 @@ Mount()
 world.guid = "Player-1-00000002"
 Load({ isForever = true, isMainline = true }, { keep = true })
 Dismount()
-expect(world.equipped[14], SPARE, "a different character doesn't take the first one's trinket")
+expect(world.equipped[14], CARROT, "a different character doesn't take the first one's trinket: with no ride of its own, Carrot is its own pick")
 
 -- The slot's Trinket Drawer says what goes on when nothing was worn before.
 local asked
@@ -293,7 +295,7 @@ Dismount()
 expect(world.equipped[14], FAVORITE, "a trinket moved to the other slot meanwhile leaves the drawer's pick")
 
 -- Taking Carrot off by hand ends the ride's memory, so a Carrot put on
--- later doesn't bring back a trinket from long ago.
+-- later doesn't bring back a trinket from long ago, or take itself off.
 world.equipped[13], world.equipped[14] = BADGE, TOKEN
 world.bags = { [1] = CARROT, [2] = SPARE, [3] = FAVORITE }
 Mount()
@@ -304,7 +306,53 @@ expect(world.equipped[14], SPARE, "a trinket put on while riding stays")
 expect(CarpenterDB.autoCarrotWorn, nil, "and the ride is forgotten")
 world.equipped[14], world.bags[2] = CARROT, SPARE
 Fire("UNIT_MODEL_CHANGED", "player")
-expect(world.equipped[14], FAVORITE, "a Carrot worn off the mount makes way for the drawer's pick")
+expect(world.equipped[14], CARROT, "a Carrot put on by hand off the mount stays")
+
+-- A mount speed trinket put on by hand is the player's: no ride, dismount
+-- or reload takes it off.
+Load({ isForever = true, isMainline = true }, { ns = drawerNs })
+world.bags = { [1] = TOKEN, [2] = SPARE, [3] = FAVORITE }
+world.equipped[14] = CARROT
+Fire("PLAYER_EQUIPMENT_CHANGED", 14)
+expect(world.equipped[14], CARROT, "a Carrot put on by hand on foot stays")
+Load({ isForever = true, isMainline = true }, { keep = true, ns = drawerNs })
+Fire("UNIT_MODEL_CHANGED", "player")
+expect(world.equipped[14], CARROT, "and through a reload")
+Mount()
+Dismount()
+expect(world.equipped[14], CARROT, "and through a ride")
+expect(CarpenterDB.autoCarrotWorn, nil, "with nothing remembered for it")
+world.bags[4], world.equipped[14] = CARROT, ROSE
+world.zone = "Tanaris"
+Mount()
+Travel("Un'Goro Crater")
+Dismount()
+expect(world.equipped[14], ROSE, "the Desert Rose put on by hand stays outside the desert too")
+
+-- Changing the slot by hand during a ride leaves it to the player: Carpenter
+-- doesn't put its trinket back on, and the dismount keeps their pick.
+Load({ isForever = true, isMainline = true }, { ns = drawerNs })
+world.bags = { [1] = CARROT, [2] = SPARE, [3] = ROSE }
+Mount()
+Fire("PLAYER_EQUIPMENT_CHANGED", 14)
+expect(world.equipped[14], CARROT, "riding with Carrot")
+world.equipped[14], world.bags[2] = SPARE, CARROT
+Fire("PLAYER_EQUIPMENT_CHANGED", 14)
+expect(world.equipped[14], SPARE, "a trinket put on by hand while riding stays on")
+Fire("UNIT_MODEL_CHANGED", "player")
+Travel("Tanaris")
+expect(world.equipped[14], SPARE, "through later events and a desert")
+Load({ isForever = true, isMainline = true }, { keep = true, ns = drawerNs })
+Fire("UNIT_MODEL_CHANGED", "player")
+expect(world.equipped[14], SPARE, "and a reload in the saddle")
+Dismount()
+expect(world.equipped[14], SPARE, "the dismount keeps it")
+expect(CarpenterDB.autoCarrotWorn, nil, "and the ride is forgotten")
+world.zone = "Un'Goro Crater"
+Mount()
+expect(world.equipped[14], CARROT, "the next ride equips Carrot again")
+Dismount()
+expect(world.equipped[14], SPARE, "and puts the hand pick back")
 
 -- Without the Trinket Drawer, the first other trinket in the bags.
 Load({ isForever = true, isMainline = true })

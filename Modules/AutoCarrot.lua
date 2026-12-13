@@ -7,6 +7,10 @@
 -- each character through a reload or relog in the saddle. When there was
 -- none, or it has left the bags, the slot gets the first trinket of its
 -- Trinket Drawer.
+--
+-- Only Carpenter's own swap is undone. A mount speed trinket the player put
+-- on themselves stays on, mounted or not, and changing the slot by hand
+-- during a ride leaves it to them until they dismount.
 local _, ns = ...
 
 local RIDING_CROP_ID = 25653
@@ -41,7 +45,15 @@ local MOUNT_SPEED_TRINKET_IDS = {
     [FOREVER_PRIORITY] = BuildIDSet(FOREVER_PRIORITY),
 }
 
+-- The ride, saved per character: what the slot wore before Carpenter put a
+-- mount speed trinket on (EMPTY when nothing), HANDS_OFF once the player
+-- changed the slot by hand during the ride, nil when Carpenter has nothing
+-- on.
+local EMPTY, HANDS_OFF = 0, -1
 local previousTrinketID = nil
+-- Carpenter's trinket has been seen on during this ride, so its absence now
+-- means the player took it off.
+local confirmed = false
 local lastSwapTime = 0
 local pendingSwapBack = false
 local swapScheduled = false
@@ -65,6 +77,7 @@ end
 
 local function Remember(itemID)
     previousTrinketID = itemID
+    if itemID == nil then confirmed = false end
     local key = CharacterKey()
     if not key or type(CarpenterDB) ~= "table" then return end
     local worn = type(CarpenterDB.autoCarrotWorn) == "table" and CarpenterDB.autoCarrotWorn or nil
@@ -268,7 +281,9 @@ local function SwapTrinket()
 
     -- In combat, we can't swap gear. Mark for later.
     if InCombatLockdown() then
-        if not IsMounted() and (IsMountSpeedTrinket(GetInventoryItemID("player", 13)) or IsMountSpeedTrinket(GetInventoryItemID("player", 14))) then
+        local ride = Remembered()
+        if not IsMounted() and ride ~= nil and ride ~= HANDS_OFF
+            and (IsMountSpeedTrinket(GetInventoryItemID("player", 13)) or IsMountSpeedTrinket(GetInventoryItemID("player", 14))) then
             pendingSwapBack = true
         end
         return
@@ -290,11 +305,24 @@ local function SwapTrinket()
     -- gets replaced in its own slot, so a better one for this zone takes over
     -- while the trinket from before mounting stays remembered.
     if isMounted and not isFlying then
+        local ride = Remembered()
+        if ride == HANDS_OFF then return end
+        local wornSlot = GetWornMountSpeedSlot()
+        -- One the player put on themselves is theirs to keep.
+        if wornSlot and ride == nil then return end
+        -- Carpenter's trinket came off by hand: the slot is the player's
+        -- until they dismount.
+        if ride ~= nil and not wornSlot and confirmed then
+            Remember(HANDS_OFF)
+            return
+        end
+        if wornSlot then confirmed = true end
+
         local _, bag, slot = FindBestMountSpeedTrinket()
         if bag and slot then
-            local wornSlot = GetWornMountSpeedSlot()
             if not wornSlot then
-                Remember(currentTrinketAtTarget)
+                Remember(currentTrinketAtTarget or EMPTY)
+                confirmed = false
             end
 
             if C_Container and C_Container.PickupContainerItem then
@@ -309,10 +337,11 @@ local function SwapTrinket()
         end
     -- Logic for swapping back (dismounted, flying, or pending from combat)
     elseif not isMounted or isFlying or pendingSwapBack then
-        if IsMountSpeedTrinket(GetInventoryItemID("player", targetSlot)) then
+        local ride = Remembered()
+        if ride ~= nil and ride ~= HANDS_OFF and IsMountSpeedTrinket(GetInventoryItemID("player", targetSlot)) then
             -- The trinket from before mounting, or the slot's fallback when
             -- there was none or it isn't in the bags any more.
-            local swapTargetID = Remembered()
+            local swapTargetID = ride ~= EMPTY and ride or nil
             local bag, slot
             if swapTargetID then bag, slot = GetItemBagPos(swapTargetID) end
             if not (bag and slot) then
@@ -333,7 +362,7 @@ local function SwapTrinket()
             end
             Remember(nil)
         elseif not isMounted then
-            -- Off the mount without a mount speed trinket on: the ride is
+            -- Off the mount without Carpenter's trinket on: the ride is
             -- over, so nothing is left to put back.
             Remember(nil)
         end
@@ -350,6 +379,7 @@ local frame = CreateFrame("Frame")
 
 frame:SetScript("OnEvent", function(self, event, unit)
     if event == "UNIT_MODEL_CHANGED" and unit ~= "player" then return end
+    if event == "PLAYER_EQUIPMENT_CHANGED" and unit ~= 13 and unit ~= 14 then return end
     ScheduleSwap(0.1)
 end)
 
@@ -362,6 +392,8 @@ function feature:Enable()
     -- Riding into or out of a desert changes which trinket is best.
     frame:RegisterEvent("ZONE_CHANGED_NEW_AREA")
     frame:RegisterUnitEvent("UNIT_MODEL_CHANGED", "player")
+    -- A trinket slot changing tells Carpenter's own swap from the player's.
+    frame:RegisterEvent("PLAYER_EQUIPMENT_CHANGED")
     -- Turned on while playing: check right away. At startup the events cover it.
     if IsLoggedIn and IsLoggedIn() then
         ScheduleSwap(0.1)
