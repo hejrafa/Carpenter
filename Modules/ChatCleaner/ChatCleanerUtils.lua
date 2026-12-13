@@ -192,10 +192,12 @@ function Utils.RemoveLinkBrackets(text)
 end
 
 -- The first item link in a line as the game wrote it, with its quality's
--- color code: "|cff0070dd|Hitem:...|h[Name]|h|r".
+-- color code: "|cff0070dd|Hitem:...|h[Name]|h|r", or Forever's and Retail's
+-- quality code, "|cnIQ3:|Hitem:...|h[Name]|h|r".
 function Utils.GetColoredItemLinkFromMessage(text)
     if not text or type(text) ~= "string" then return nil end
     return text:match("(|c%x%x%x%x%x%x%x%x|Hitem:[^|]+|h[^|]*|h|r)")
+        or text:match("(|cn[^:|]*:|Hitem:[^|]+|h[^|]*|h|r)")
 end
 
 -- The color of an item named without a link: its quality's where the

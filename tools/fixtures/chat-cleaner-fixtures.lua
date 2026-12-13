@@ -192,6 +192,7 @@ local function plain(text)
     if not text then return text end
     return text
         :gsub("|c%x%x%x%x%x%x%x%x", "")
+        :gsub("|cn[^:|]*:", "")
         :gsub("|r", "")
         :gsub("|H.-|h(.-)|h", "%1")
         :gsub("|T.-|t", "")
@@ -437,6 +438,15 @@ local fixtures = {
         message = "|HlootHistory:12|h[Loot]|h: |cff0070dd|Hitem:999::::::::60:::::|h[Sealed Artisan's Writ]|h|r",
         expectPlain = "Loot + Sealed Artisan's Writ",
         requireColor = "|cff0070dd|Hitem:999::::::::60:::::|hSealed Artisan's Writ|h|r",
+    },
+    {
+        name = "roll start keeps a link colored by its quality code",
+        path = "post",
+        event = "CHAT_MSG_LOOT",
+        -- Forever writes an item's color as its quality, "|cnIQ3:".
+        message = "|HlootHistory:12|h[Loot]|h: |cnIQ3:|Hitem:998::::::::60:::::|h[Sealed Tailor's Writ]|h|r",
+        expectPlain = "Loot + Sealed Tailor's Writ",
+        requireColor = "|cnIQ3:|Hitem:998::::::::60:::::|hSealed Tailor's Writ|h|r",
     },
     {
         name = "bare loot item takes the quality the client knows for it",
