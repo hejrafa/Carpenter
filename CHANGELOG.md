@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.9.9
+
+- Chat Cleaner writes PvP rank-ups on WoW Forever as "+ Rank 5: First Sergeant", with the title your faction gives that rank, inside battlegrounds too.
+- Chat Cleaner's colors now match the game's own: its red lines are the red of yells, and skill, spell, faction, battleground and reward names take the colors the game uses for them.
+- A loot roll's first line shows the item in its quality color, like the roll lines after it, and keeps its link so you can click it.
+- Mount Speed Trinket leaves a Carrot on a Stick or Desert Rose you put on yourself, and a trinket you change by hand during a ride stays until you dismount. When a fight starts right as you dismount, your trinket now goes back on after the fight instead of the Carrot staying on.
+- Consumable Macros pick up food you were just traded, such as a mage's conjured food, as soon as the game knows the item, instead of at the next bag change.
+
 ## 1.9.8
 
 - New in Hide Keybind Text's side panel on Classic Era, TBC and WoW Forever: Shorten Instead of Hiding. Keybinds stay on your action buttons, only shorter: each modifier becomes one capital letter, and mouse buttons, the mouse wheel and num pad keys take a letter or two. It reads the same in every language.
