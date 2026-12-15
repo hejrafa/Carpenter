@@ -69,6 +69,7 @@ Modules\WorldMapCleanup\WorldMapCleanup.lua
 Modules\ProfessionIconPortrait.lua
 Modules\TalentIconPortrait.lua
 Modules\EnhanceTooltip.lua
+Modules\AuctionPrice.lua
 Modules\HideBuffCollapseArrow.lua
 Modules\ReadyCheckCompat.lua
 

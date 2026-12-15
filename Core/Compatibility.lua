@@ -77,6 +77,7 @@ local featureManifest = {
     professionIconPortraitEnabled = { { clients = CLASSIC, files = { "Modules/ProfessionIconPortrait.lua" } } },
     talentIconPortraitEnabled = { { clients = CLASSIC, files = { "Modules/TalentIconPortrait.lua" } } },
     enhanceTooltipEnabled = { { clients = ALL, files = { "Modules/EnhanceTooltip.lua" } } },
+    auctionPriceEnabled = { { clients = ALL, files = { "Modules/AuctionPrice.lua" } } },
     hideBuffCollapseArrowEnabled = { { clients = ALL, files = { "Modules/HideBuffCollapseArrow.lua" } } },
     scaleExtraAbilityEnabled = { { clients = "retail", files = { "Modules/ExtraAbilityScale.lua" } } },
 

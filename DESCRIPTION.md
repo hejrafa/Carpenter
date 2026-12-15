@@ -7,7 +7,7 @@ Carpenter keeps Blizzard's UI and sands it down: quieter bars, readable chat, co
 ## What's in the box
 
 - **Action bars** - Hide macro names, keybinds, and the stance bar. Fade extra bars and tint abilities that are out of range.
-- **Interface** - Fade the XP bar and minimap clutter. Tidy the quest tracker, world map, and tooltips, and silence error spam.
+- **Interface** - Fade the XP bar and minimap clutter. Tidy the quest tracker, world map, and tooltips, silence error spam, and see what items last went for at the auction house in their tooltips.
 - **Unit frames** - Class-colored health, threat, crowd control and cooldown highlights, class-icon portraits, fewer decorations, and first names without secondary names on WoW Forever.
 - **Nameplates** - Crowd control, bleeds, and combo points above your enemies.
 - **Chat** - Loot, XP, money, and rolls as short color-coded lines, with bot and gambling spam filtered out.

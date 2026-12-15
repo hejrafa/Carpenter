@@ -181,6 +181,11 @@ function Options.Create(context)
                     image = GetSettingsImage("tooltip.png"),
                 },
                 {
+                    key = "auctionPriceEnabled",
+                    label = L.OPTION_AUCTION_PRICE or "Auction Price",
+                    description = Description("DESC_AUCTION_PRICE"),
+                },
+                {
                     key = "hideBuffCollapseArrowEnabled",
                     label = L.OPTION_HIDE_BUFF_COLLAPSE_ARROW or "Hide Buff Collapse Arrow",
                     description = Description("DESC_HIDE_BUFF_COLLAPSE_ARROW"),

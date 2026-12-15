@@ -26,6 +26,7 @@ local defaults = {
     professionIconPortraitEnabled = false,
     talentIconPortraitEnabled = false,
     enhanceTooltipEnabled = false,
+    auctionPriceEnabled = false,
     scaleExtraAbilityEnabled = false,
     hideQuestTrackerTitlesEnabled = false,
     hideBuffCollapseArrowEnabled = false,
