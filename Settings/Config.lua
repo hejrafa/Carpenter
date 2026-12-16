@@ -23,6 +23,7 @@ local RETAIL_SETTINGS_IMAGES = {
 -- here. Make these with tools/settings-image.swift.
 local FOREVER_SETTINGS_IMAGES = {
     ["actioncam.png"] = true,
+    ["auctionprice.png"] = true,
     ["buffarrow.png"] = true,
     ["carrot.png"] = true,
     ["chatbuttons.png"] = true,

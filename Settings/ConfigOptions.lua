@@ -184,6 +184,7 @@ function Options.Create(context)
                     key = "auctionPriceEnabled",
                     label = L.OPTION_AUCTION_PRICE or "Auction Price",
                     description = Description("DESC_AUCTION_PRICE"),
+                    image = GetSettingsImage(nil, "auctionprice.png"),
                 },
                 {
                     key = "hideBuffCollapseArrowEnabled",
