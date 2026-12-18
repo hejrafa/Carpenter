@@ -346,36 +346,60 @@ local function GetCraftText(coinSize, reagents, productKey, productCount)
         Add(Colored(GRAY_FONT_COLOR, string.format(L.CRAFT_NO_PRICE_LINE or "No price yet: %s",
             table.concat(missing, ", "))))
     end
-    return table.concat(lines, "\n")
+    return lines
 end
 
 -- The lines sit in a frame of their own inside the profession window, so the
 -- detail panels that scroll count them in. They're written as large as the
 -- reagent names: Forever and Retail write those without a shadow
 -- (ProfessionsReagentSlotTemplate), Classic with one (LargeItemButtonTemplate).
+-- Each line is a font string of its own, like a tooltip's: in one string with
+-- line spacing, the coins stay put while the text moves down by the spacing.
+local CRAFT_LINE_GAP = 3
+
+local function GetCraftLine(holder, index)
+    local line = holder.lines[index]
+    if line then return line end
+    line = holder:CreateFontString(nil, "ARTWORK", holder.font)
+    line:SetWidth(holder:GetWidth())
+    line:SetJustifyH("LEFT")
+    if index == 1 then
+        line:SetPoint("TOPLEFT")
+    else
+        line:SetPoint("TOPLEFT", holder.lines[index - 1], "BOTTOMLEFT", 0, -CRAFT_LINE_GAP)
+    end
+    holder.lines[index] = line
+    return line
+end
+
 local function CreateCraftText(parent, width, font)
     local holder = CreateFrame("Frame", nil, parent)
     holder:SetSize(width, 1)
     holder:Hide()
-    local text = holder:CreateFontString(nil, "ARTWORK", _G[font] and font or "GameFontNormal")
-    text:SetPoint("TOPLEFT")
-    text:SetWidth(width)
-    text:SetJustifyH("LEFT")
-    text:SetSpacing(3)
-    holder.text = text
-    holder.coinSize = GetCoinSize(text)
+    holder.font = _G[font] and font or "GameFontNormal"
+    holder.lines = {}
+    holder.coinSize = GetCoinSize(GetCraftLine(holder, 1))
     return holder
 end
 
-local function ShowCraftText(holder, text, anchor, x, y)
-    if not text or not anchor then
+local function ShowCraftText(holder, lines, anchor, x, y)
+    if not lines or not anchor then
         holder:Hide()
         return
     end
     holder:ClearAllPoints()
     holder:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", x, y)
-    holder.text:SetText(text)
-    holder:SetHeight(math.max(1, holder.text:GetStringHeight() or 1))
+    local height = 0
+    for index, text in ipairs(lines) do
+        local line = GetCraftLine(holder, index)
+        line:SetText(text)
+        line:Show()
+        height = height + (index > 1 and CRAFT_LINE_GAP or 0) + (line:GetStringHeight() or 0)
+    end
+    for index = #lines + 1, #holder.lines do
+        holder.lines[index]:Hide()
+    end
+    holder:SetHeight(math.max(1, height))
     holder:Show()
 end
 

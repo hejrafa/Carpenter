@@ -19,7 +19,7 @@ CreateFrame = function(...)
     function frame:CreateFontString(_, _, template)
         local text = H.Frame({ parent = self, template = template })
         function text:SetJustifyH() end
-        function text:SetSpacing() end
+        function text:SetSpacing() H.fail("line spacing lifts inline coins above their text") end
         function text:SetText(value) self.text = value end
         function text:GetStringHeight() return self.text and 40 or 0 end
         function text:GetFont() return "Fonts\\FRIZQT__.TTF", 13.2 end
@@ -119,6 +119,14 @@ local function Profit(text) return "Profit: |cff20ff20" .. CraftCoins(text) .. "
 local function Loss(text) return "Loss: |cffff2020" .. CraftCoins(text) .. "|r" end
 local function NoPrice(names) return "|cff808080No price yet: " .. names .. "|r" end
 local function Lines(...) return table.concat({ ... }, "\n") end
+-- The cost lines a frame shows, one font string each.
+local function Shown(holder)
+    local texts = {}
+    for _, line in ipairs(holder.lines) do
+        if line.shown then texts[#texts + 1] = line.text end
+    end
+    return table.concat(texts, "\n")
+end
 
 -- =========================
 -- Retail and Forever
@@ -323,27 +331,30 @@ ProfessionsFrame = { CraftingPage = { SchematicForm = form } }
 Fire(frame, "ADDON_LOADED", "Blizzard_Professions")
 local cost = H.createdFrames[#H.createdFrames]
 assertEqual(cost.parent, form, "the lines go in the crafting page's recipe panel")
-assertEqual(cost.text.template, "GameFontNormal_NoShadow", "they're written as large as the reagent names, in gold")
+assertEqual(cost.lines[1].template, "GameFontNormal_NoShadow", "they're written as large as the reagent names, in gold")
 
 form:Init({ recipeID = 1 })
 assertEqual(cost.shown, true, "a recipe shows its cost before anything was sold")
-assertEqual(cost.text.text, Lines(Cost("1g 45s 25c"), NoPrice("Cured Rugged Hide")),
+assertEqual(Shown(cost), Lines(Cost("1g 45s 25c"), NoPrice("Cured Rugged Hide")),
     "without auction prices the reagents count at their Sell Price, and one with neither is named")
 commodities[RUGGED], commodities[DEVILSAUR] = { { unitPrice = 300 } }, { { unitPrice = 20000 } }
 Fire(frame, "COMMODITY_SEARCH_RESULTS_UPDATED", RUGGED)
 Fire(frame, "COMMODITY_SEARCH_RESULTS_UPDATED", DEVILSAUR)
-assertEqual(cost.text.text, Lines(Cost("28g 90s 25c"), NoPrice("Cured Rugged Hide")),
+assertEqual(Shown(cost), Lines(Cost("28g 90s 25c"), NoPrice("Cured Rugged Hide")),
     "auction prices replace the Sell Prices, for the whole recipe")
 assertEqual(cost.points[1][2], form.Reagents, "the lines sit below the reagents")
 
 -- Prices learned with the window open show at once.
 auctions[LEGGINGS] = { { itemLink = Link(LEGGINGS, "Devilsaur Leggings"), buyoutAmount = 400000 } }
 Fire(frame, "ITEM_SEARCH_RESULTS_UPDATED", { itemID = LEGGINGS })
-assertEqual(cost.text.text, Lines(Cost("28g 90s 25c"), Profit("9g 9s 75c"), NoPrice("Cured Rugged Hide")),
+assertEqual(Shown(cost), Lines(Cost("28g 90s 25c"), Profit("9g 9s 75c"), NoPrice("Cured Rugged Hide")),
     "the profit is the sale after the auction house's 5%, less the reagents")
+assertEqual(cost.lines[3].points[1][2], cost.lines[2], "each line sits below the one before")
+assertEqual(cost.lines[3].points[1][5], -3, "with a small gap")
+assertEqual(cost.height, 3 * 40 + 2 * 3, "the frame is as tall as its lines")
 commodities[HIDE] = { { unitPrice = 500000 } }
 Fire(frame, "COMMODITY_SEARCH_RESULTS_UPDATED", HIDE)
-assertEqual(cost.text.text, Lines(Cost("78g 90s 25c"), Loss("40g 90s 25c")),
+assertEqual(Shown(cost), Lines(Cost("78g 90s 25c"), Loss("40g 90s 25c")),
     "costing more than it sells for is a loss")
 
 -- Before the reagents and product are priced, there's nothing to show.
@@ -357,7 +368,7 @@ commodities[POTION] = { { unitPrice = 1000 } }
 Fire(frame, "COMMODITY_SEARCH_RESULTS_UPDATED", POTION)
 form.OptionalReagents:Show()
 form:Init({ recipeID = 2 })
-assertEqual(cost.text.text, Lines(Cost("6s"), Profit("22s 50c")),
+assertEqual(Shown(cost), Lines(Cost("6s"), Profit("22s 50c")),
     "the cheaper quality counts, currencies and optional reagents don't, and three potions on average are made")
 assertEqual(cost.points[1][2], form.OptionalReagents, "optional reagents push the lines down")
 form.OptionalReagents:Hide()
@@ -508,27 +519,27 @@ for index = 1, 8 do H.NamedFrame("TradeSkillReagent" .. index) end
 Fire(frame, "ADDON_LOADED", "Blizzard_TradeSkillUI")
 local tradeCost = H.createdFrames[#H.createdFrames]
 assertEqual(tradeCost.parent, tradeDetail, "the lines go in the trade skill's scrolling details")
-assertEqual(tradeCost.text.template, "GameFontNormal", "Classic's reagent names have a shadow, and so do the lines")
+assertEqual(tradeCost.lines[1].template, "GameFontNormal", "Classic's reagent names have a shadow, and so do the lines")
 
 listed[2] = { link = Link(DEVILSAUR, "Devilsaur Leather"), count = 5, buyout = 100000 }
 PlaceAuctionBid("list", 2, 100000)
 TradeSkillFrame_SetSelection(2)
-assertEqual(tradeCost.text.text, Cost("16g 50c"), "the bought leather prices the recipe, the thread its Sell Price")
+assertEqual(Shown(tradeCost), Cost("16g 50c"), "the bought leather prices the recipe, the thread its Sell Price")
 assertEqual(tradeCost.points[1][2], TradeSkillReagent1, "two reagents make one row")
 assertTrue(scrollUpdates > 0, "the details scroll far enough to show the lines")
 
 slotName, slotID = "Rune Thread", THREAD
 Fire(frame, "NEW_AUCTION_UPDATE")
 PostAuction(100, 5000, 2, 5, 1)
-assertEqual(tradeCost.text.text, Cost("16g 20s"), "posting thread with the window open prices it at once")
+assertEqual(Shown(tradeCost), Cost("16g 20s"), "posting thread with the window open prices it at once")
 
 TradeSkillFrame_SetSelection(3)
-assertEqual(tradeCost.text.text, Lines(Cost("2g 40s"), Loss("1g 83s")),
+assertEqual(Shown(tradeCost), Lines(Cost("2g 40s"), Loss("1g 83s")),
     "three scales on average sell for less than their reagents cost")
 assertEqual(tradeCost.points[1][2], TradeSkillReagent3, "the third reagent starts the last row")
 TradeSkillFrame_SetSelection(1)
 assertEqual(tradeCost.shown, true, "folding a header keeps the recipe's lines")
-assertEqual(tradeCost.text.text, Lines(Cost("2g 40s"), Loss("1g 83s")), "folding a header keeps the recipe shown")
+assertEqual(Shown(tradeCost), Lines(Cost("2g 40s"), Loss("1g 83s")), "folding a header keeps the recipe shown")
 
 -- Enchanting has its own window, and enchantments aren't items. Classic Era
 -- has no GetCraftNumMade.
@@ -547,7 +558,7 @@ Fire(frame, "ADDON_LOADED", "Blizzard_CraftUI")
 local craftCost = H.createdFrames[#H.createdFrames]
 assertTrue(craftCost ~= tradeCost, "the craft window gets lines of its own")
 CraftFrame_SetSelection(1)
-assertEqual(craftCost.text.text, Cost("60s"), "an enchantment shows what its reagents cost")
+assertEqual(Shown(craftCost), Cost("60s"), "an enchantment shows what its reagents cost")
 assertEqual(craftCost.points[1][2], CraftReagent1, "below its one reagent")
 
 print("auction-price fixtures passed")
