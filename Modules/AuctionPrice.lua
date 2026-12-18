@@ -222,7 +222,9 @@ local function AddPriceLine(tooltip, link, sellPrice, bag, slot)
     local price = key and prices[key]
     if not price then return false end
     local text = FormatPrice(price * GetStackSize(link, sellPrice, bag, slot))
-    tooltip:AddLine(string.format(L.AUCTION_PRICE_LINE or "Auction Price: %s", text), 1, 1, 1)
+    -- Wrapping like the Sell Price (GameTooltip_AddHighlightLine) keeps the
+    -- coins from making the line taller than the others.
+    tooltip:AddLine(string.format(L.AUCTION_PRICE_LINE or "Auction Price: %s", text), 1, 1, 1, true)
     return true
 end
 

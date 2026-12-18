@@ -158,9 +158,10 @@ end
 -- Shows an item's tooltip and returns the line Carpenter added.
 local function Show(tooltip, data, info)
     local added
-    tooltip.AddLine = function(_, text, r, g, b)
+    tooltip.AddLine = function(_, text, r, g, b, wrap)
         assertTrue(not added, "the line goes in once")
         assertTrue(r == 1 and g == 1 and b == 1, "the line is white like the Sell Price")
+        assertEqual(wrap, true, "the line wraps like the Sell Price, so its coins keep the line height")
         added = text
     end
     tooltip.GetProcessingTooltipInfo = function() return info end
@@ -419,7 +420,10 @@ local function ClassicTooltip()
         Fill(self, link)
     end
     function tooltip:GetItem() return "Name", self.link end
-    function tooltip:AddLine(text) self.lines[#self.lines + 1] = text end
+    function tooltip:AddLine(text, _, _, _, wrap)
+        assertEqual(wrap, true, "Classic's line wraps like its Sell Price too")
+        self.lines[#self.lines + 1] = text
+    end
     return tooltip
 end
 GameTooltip, ItemRefTooltip = ClassicTooltip(), ClassicTooltip()
