@@ -36,6 +36,7 @@ local stateKeys = {
     noObjectiveQuestWatches = true,
     smartMacroLastItems = true,
     trinketDrawerSlots = true,
+    vendorPrices = true,
 }
 
 -- Kept in defaults/settings definitions for history, but currently hidden by

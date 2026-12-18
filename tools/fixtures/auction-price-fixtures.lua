@@ -168,6 +168,28 @@ local function Fire(frame, event, ...)
     if frame.events[event] then frame.scripts.OnEvent(frame, event, ...) end
 end
 
+-- What the merchant the player opened sells. Forever and Retail read it
+-- through C_MerchantFrame, Classic through GetMerchantItemInfo.
+local merchant = {}
+GetMerchantNumItems = function() return #merchant end
+GetMerchantItemID = function(index) return merchant[index].itemID end
+GetMerchantItemLink = function(index)
+    local offer = merchant[index]
+    if offer.loaded == false then return nil end
+    return Link(offer.itemID, items[offer.itemID].name)
+end
+local function MerchantOffer(index)
+    local offer = merchant[index]
+    return offer.loaded ~= false and items[offer.itemID].name or nil, offer.price, offer.stack or 1,
+        offer.available or -1, offer.extended or false
+end
+C_MerchantFrame = { GetItemInfo = function(index)
+    local name, price, stackCount, numAvailable, hasExtendedCost = MerchantOffer(index)
+    return { name = name, texture = 1, price = price, stackCount = stackCount, numAvailable = numAvailable,
+        isPurchasable = true, isUsable = true, hasExtendedCost = hasExtendedCost }
+end }
+GetMerchantItemInfo = function() H.fail("Forever and Retail read merchants through C_MerchantFrame") end
+
 -- Shows an item's tooltip and returns the line Carpenter added.
 local function Show(tooltip, data, info)
     local added
@@ -334,27 +356,43 @@ assertEqual(cost.parent, form, "the lines go in the crafting page's recipe panel
 assertEqual(cost.lines[1].template, "GameFontNormal_NoShadow", "they're written as large as the reagent names, in gold")
 
 form:Init({ recipeID = 1 })
-assertEqual(cost.shown, true, "a recipe shows its cost before anything was sold")
-assertEqual(Shown(cost), Lines(Cost("1g 45s 25c"), NoPrice("Cured Rugged Hide")),
-    "without auction prices the reagents count at their Sell Price, and one with neither is named")
+assertEqual(cost.shown, false, "a recipe with nothing priced shows no lines")
 commodities[RUGGED], commodities[DEVILSAUR] = { { unitPrice = 300 } }, { { unitPrice = 20000 } }
 Fire(frame, "COMMODITY_SEARCH_RESULTS_UPDATED", RUGGED)
 Fire(frame, "COMMODITY_SEARCH_RESULTS_UPDATED", DEVILSAUR)
-assertEqual(Shown(cost), Lines(Cost("28g 90s 25c"), NoPrice("Cured Rugged Hide")),
-    "auction prices replace the Sell Prices, for the whole recipe")
+assertEqual(cost.shown, true, "a priced reagent shows the cost")
+assertEqual(Shown(cost), Lines(Cost("28g 90s"), NoPrice("Cured Rugged Hide, Rune Thread")),
+    "known reagents add up for the whole recipe; a Sell Price is no cost, so the others are named")
 assertEqual(cost.points[1][2], form.Reagents, "the lines sit below the reagents")
+
+-- An auction of several items is bought out whole.
+auctions[THREAD] = { { itemLink = Link(THREAD, "Rune Thread"), quantity = 4, buyoutAmount = 16000 } }
+Fire(frame, "ITEM_SEARCH_RESULTS_UPDATED", { itemID = THREAD })
+assertEqual(Shown(cost), Lines(Cost("29g 30s"), NoPrice("Cured Rugged Hide")), "four threads for 1g 60s are 40s each")
+
+-- As in Auctionator, a merchant's price counts before the auction house's.
+merchant = { { itemID = THREAD, price = 25000, stack = 5, loaded = false } }
+Fire(frame, "MERCHANT_SHOW")
+assertEqual(Shown(cost), Lines(Cost("29g 40s"), NoPrice("Cured Rugged Hide")),
+    "a merchant's five threads for 2g 50c are 50s each, even before the game has loaded them")
+merchant = { { itemID = THREAD, price = 25000, stack = 5, available = 3 }, { itemID = HIDE, price = 100, extended = true } }
+Fire(frame, "MERCHANT_UPDATE")
+assertEqual(Shown(cost), Lines(Cost("29g 30s"), NoPrice("Cured Rugged Hide")),
+    "thread that runs out, or a hide that costs more than gold, sets no merchant's price")
+merchant = { { itemID = THREAD, price = 5000 } }
+Fire(frame, "MERCHANT_SHOW")
 
 -- Prices learned with the window open show at once.
 auctions[LEGGINGS] = { { itemLink = Link(LEGGINGS, "Devilsaur Leggings"), buyoutAmount = 400000 } }
 Fire(frame, "ITEM_SEARCH_RESULTS_UPDATED", { itemID = LEGGINGS })
-assertEqual(Shown(cost), Lines(Cost("28g 90s 25c"), Profit("9g 9s 75c"), NoPrice("Cured Rugged Hide")),
+assertEqual(Shown(cost), Lines(Cost("29g 40s"), Profit("8g 60s"), NoPrice("Cured Rugged Hide")),
     "the profit is the sale after the auction house's 5%, less the reagents")
 assertEqual(cost.lines[3].points[1][2], cost.lines[2], "each line sits below the one before")
 assertEqual(cost.lines[3].points[1][5], -3, "with a small gap")
 assertEqual(cost.height, 3 * 40 + 2 * 3, "the frame is as tall as its lines")
 commodities[HIDE] = { { unitPrice = 500000 } }
 Fire(frame, "COMMODITY_SEARCH_RESULTS_UPDATED", HIDE)
-assertEqual(Shown(cost), Lines(Cost("78g 90s 25c"), Loss("40g 90s 25c")),
+assertEqual(Shown(cost), Lines(Cost("79g 40s"), Loss("41g 40s")),
     "costing more than it sells for is a loss")
 
 -- Before the reagents and product are priced, there's nothing to show.
@@ -368,8 +406,8 @@ commodities[POTION] = { { unitPrice = 1000 } }
 Fire(frame, "COMMODITY_SEARCH_RESULTS_UPDATED", POTION)
 form.OptionalReagents:Show()
 form:Init({ recipeID = 2 })
-assertEqual(Shown(cost), Lines(Cost("6s"), Profit("22s 50c")),
-    "the cheaper quality counts, currencies and optional reagents don't, and three potions on average are made")
+assertEqual(Shown(cost), Lines(Cost("6s"), Profit("13s")),
+    "the cheaper quality counts, currencies and optional reagents don't, and so do the fewest potions it makes")
 assertEqual(cost.points[1][2], form.OptionalReagents, "optional reagents push the lines down")
 form.OptionalReagents:Hide()
 
@@ -413,6 +451,11 @@ CarpenterDB = { auctionPriceEnabled = true }
 -- TBC has the processor too, but its tooltips don't use it.
 TooltipDataProcessor = { AddTooltipPostCall = function() H.fail("Classic tooltips don't use TooltipDataProcessor") end }
 C_AuctionHouse = nil
+C_MerchantFrame = nil
+GetMerchantItemInfo = function(index)
+    local name, price, stackCount, numAvailable, extendedCost = MerchantOffer(index)
+    return name, 1, price, stackCount, numAvailable, true, true, extendedCost
+end
 
 local slotName, slotID
 GetAuctionSellItemInfo = function()
@@ -524,7 +567,7 @@ assertEqual(tradeCost.lines[1].template, "GameFontNormal", "Classic's reagent na
 listed[2] = { link = Link(DEVILSAUR, "Devilsaur Leather"), count = 5, buyout = 100000 }
 PlaceAuctionBid("list", 2, 100000)
 TradeSkillFrame_SetSelection(2)
-assertEqual(Shown(tradeCost), Cost("16g 50c"), "the bought leather prices the recipe, the thread its Sell Price")
+assertEqual(Shown(tradeCost), Lines(Cost("16g"), NoPrice("Rune Thread")), "the bought leather prices the recipe")
 assertEqual(tradeCost.points[1][2], TradeSkillReagent1, "two reagents make one row")
 assertTrue(scrollUpdates > 0, "the details scroll far enough to show the lines")
 
@@ -534,12 +577,17 @@ PostAuction(100, 5000, 2, 5, 1)
 assertEqual(Shown(tradeCost), Cost("16g 20s"), "posting thread with the window open prices it at once")
 
 TradeSkillFrame_SetSelection(3)
-assertEqual(Shown(tradeCost), Lines(Cost("2g 40s"), Loss("1g 83s")),
-    "three scales on average sell for less than their reagents cost")
+assertEqual(Shown(tradeCost), Lines(Cost("2g 40s"), Loss("2g 2s")),
+    "two scales, the fewest the recipe makes, sell for less than their reagents cost")
 assertEqual(tradeCost.points[1][2], TradeSkillReagent3, "the third reagent starts the last row")
 TradeSkillFrame_SetSelection(1)
 assertEqual(tradeCost.shown, true, "folding a header keeps the recipe's lines")
-assertEqual(Shown(tradeCost), Lines(Cost("2g 40s"), Loss("1g 83s")), "folding a header keeps the recipe shown")
+assertEqual(Shown(tradeCost), Lines(Cost("2g 40s"), Loss("2g 2s")), "folding a header keeps the recipe shown")
+merchant = { { itemID = THREAD, price = 10000, stack = 3 } }
+Fire(frame, "MERCHANT_SHOW")
+TradeSkillFrame_SetSelection(2)
+assertEqual(Shown(tradeCost), Cost("16g 66s 67c"),
+    "Classic counts a merchant's thread before the posted one too, three for 1g rounded only in the total")
 
 -- Enchanting has its own window, and enchantments aren't items. Classic Era
 -- has no GetCraftNumMade.

@@ -6,8 +6,10 @@
 --     the player's own when they post something nobody else sells.
 --   Classic: the old auction house lists nothing while selling, so there it's
 --     the price the player posts at, or pays as a buyout.
--- The profession window adds up what a recipe's reagents cost at those prices
--- and, when the product has one, what crafting it earns.
+-- The profession window adds up what a recipe's reagents cost and, when the
+-- product has a price, what crafting it earns. As in Auctionator, a reagent a
+-- merchant sells counts at the merchant's price, seen when the player opens
+-- one, and any other at its auction price.
 local _, ns = ...
 local L = (ns and ns.L) or (Carpenter and Carpenter.L) or {}
 
@@ -135,10 +137,12 @@ local function ReadItems(itemKey)
         function(index)
             local auction = C_AuctionHouse.GetItemSearchResultInfo(itemKey, index)
             if not auction then return nil end
+            -- The buyout is for the whole auction, which may be a stack.
+            local price = auction.buyoutAmount and auction.buyoutAmount / math.max(auction.quantity or 1, 1)
             if auction.itemLink then
-                return GetKeyFromLink(auction.itemLink), auction.buyoutAmount
+                return GetKeyFromLink(auction.itemLink), price
             end
-            return GetKey(itemKey.itemID), auction.buyoutAmount
+            return GetKey(itemKey.itemID), price
         end)
 end
 
@@ -151,6 +155,52 @@ local function OnPosted(itemLocation, price)
         Remember(key, price)
         UpdateCraftCosts()
     end
+end
+
+-- =========================
+-- Merchants
+-- =========================
+-- What a merchant sells an item for, one item's worth, kept for every client
+-- apart from the auction prices. Only what's for gold alone and never runs
+-- out counts; an item a merchant stops selling that way is forgotten.
+local function GetVendorPrices(create)
+    local saved = CarpenterDB and CarpenterDB.vendorPrices
+    if type(saved) ~= "table" then
+        if not create or not CarpenterDB then return nil end
+        saved = {}
+        CarpenterDB.vendorPrices = saved
+    end
+    return saved
+end
+
+local function GetMerchantOffer(index)
+    if C_MerchantFrame and C_MerchantFrame.GetItemInfo then
+        local info = C_MerchantFrame.GetItemInfo(index)
+        if not info then return nil end
+        return info.name, info.price, info.stackCount, info.numAvailable, info.hasExtendedCost
+    end
+    local name, _, price, stackCount, numAvailable, _, _, extendedCost = GetMerchantItemInfo(index)
+    return name, price, stackCount, numAvailable, extendedCost
+end
+
+local function ReadMerchant()
+    local saved = GetVendorPrices(true)
+    if not saved then return end
+    for index = 1, GetMerchantNumItems() or 0 do
+        local name, price, stackCount, numAvailable, extendedCost = GetMerchantOffer(index)
+        -- An item the game hasn't loaded yet has no link; reagents are known
+        -- by their ID alone.
+        local key = GetKeyFromLink(GetMerchantItemLink(index))
+            or GetKey(GetMerchantItemID and GetMerchantItemID(index), name)
+        if key then
+            if price and price > 0 and numAvailable == -1 and not extendedCost then
+                saved[key] = price / math.max(stackCount or 1, 1)
+            else
+                saved[key] = nil
+            end
+        end
+    end
+    UpdateCraftCosts()
 end
 
 -- =========================
@@ -291,10 +341,12 @@ end
 -- =========================
 -- Crafting cost
 -- =========================
--- Below a recipe's reagents: what they cost at the remembered prices and,
--- when the product has one too, what crafting it earns once the auction house
--- keeps its 5%. A reagent without an auction price counts at its Sell Price,
--- the least it's worth; one without either is named, and left out of both.
+-- Below a recipe's reagents: what they cost and, when the product has an
+-- auction price, what crafting it earns once the auction house keeps its 5%.
+-- Worked out as Auctionator does: a reagent counts at a merchant's price, else
+-- at its auction price, and the product at the fewest the recipe makes. A
+-- reagent with neither price is named, and left out of both. The Sell Price
+-- is what a vendor pays, not what anything costs, so it never counts.
 local AUCTION_CUT = 0.05
 
 local function Colored(color, text)
@@ -302,20 +354,18 @@ local function Colored(color, text)
     return text
 end
 
--- Each reagent: { keys = { ... }, count = n, name = "...", sellPrice = n }.
--- Retail offers a reagent in several qualities; the cheapest one known counts.
+-- Each reagent: { keys = { ... }, count = n, name = "..." }. Retail offers a
+-- reagent in several qualities; the cheapest one known counts.
 local function GetCraftText(coinSize, reagents, productKey, productCount)
-    local prices = GetPrices()
-    if not prices or #reagents == 0 then return nil end
+    if #reagents == 0 then return nil end
+    local prices, vendorPrices = GetPrices() or {}, GetVendorPrices() or {}
 
     local cost, priced, missing = 0, 0, {}
     for _, reagent in ipairs(reagents) do
         local price
         for _, key in ipairs(reagent.keys) do
-            if prices[key] and (not price or prices[key] < price) then price = prices[key] end
-        end
-        if not price and reagent.sellPrice and reagent.sellPrice > 0 then
-            price = reagent.sellPrice
+            local option = vendorPrices[key] or prices[key]
+            if option and (not price or option < price) then price = option end
         end
         if price then
             cost, priced = cost + price * reagent.count, priced + 1
@@ -323,6 +373,7 @@ local function GetCraftText(coinSize, reagents, productKey, productCount)
             missing[#missing + 1] = reagent.name or UNKNOWN or "?"
         end
     end
+    cost = math.floor(cost + 0.5)
     local productPrice = productKey and prices[productKey]
     if priced == 0 and not productPrice then return nil end
 
@@ -411,20 +462,17 @@ local function GetSchematicReagents(schematic)
     local reagents = {}
     for _, slot in ipairs(schematic.reagentSlotSchematics or {}) do
         if slot.reagentType == Enum.CraftingReagentType.Basic and slot.required then
-            local keys, name, sellPrice, isItem = {}, nil, nil, false
+            local keys, name, isItem = {}, nil, false
             for _, option in ipairs(slot.reagents or {}) do
                 if option.itemID then
                     isItem = true
                     keys[#keys + 1] = GetKey(option.itemID)
-                    local optionName, _, _, _, _, _, _, _, _, _, optionSellPrice = GetItemInfo(option.itemID)
-                    name, sellPrice = name or optionName, sellPrice or optionSellPrice
+                    name = name or GetItemInfo(option.itemID)
                 end
             end
             -- Currencies have no price at the auction house.
             if isItem then
-                reagents[#reagents + 1] = {
-                    keys = keys, count = slot.quantityRequired or 1, name = name, sellPrice = sellPrice,
-                }
+                reagents[#reagents + 1] = { keys = keys, count = slot.quantityRequired or 1, name = name }
             end
         end
     end
@@ -436,8 +484,8 @@ local function GetSchematicProduct(recipeID, schematic)
     if not itemID then return nil end
     local output = C_TradeSkillUI.GetRecipeOutputItemData(recipeID)
     local key = GetKeyFromLink(ReadableString(output and output.hyperlink)) or GetKey(itemID)
-    local made = ((schematic.quantityMin or 1) + (schematic.quantityMax or schematic.quantityMin or 1)) / 2
-    return key, made
+    -- A recipe that may make more counts on the fewest.
+    return key, schematic.quantityMin or 1
 end
 
 local function UpdateCraftingForm()
@@ -523,14 +571,10 @@ local function UpdateClassicWindow(window, id)
         local count = window.GetNumReagents(id) or 0
         for index = 1, count do
             local name, needed, link = window.GetReagent(id, index)
-            local sellPrice = link and select(11, GetItemInfo(link))
-            reagents[#reagents + 1] = {
-                keys = { GetKeyFromLink(link) }, count = needed or 1, name = name, sellPrice = sellPrice,
-            }
+            reagents[#reagents + 1] = { keys = { GetKeyFromLink(link) }, count = needed or 1, name = name }
         end
-        local link, minMade, maxMade = window.GetProduct(id)
-        minMade = minMade or 1
-        text = GetCraftText(window.text.coinSize, reagents, GetKeyFromLink(link), (minMade + (maxMade or minMade)) / 2)
+        local link, minMade = window.GetProduct(id)
+        text = GetCraftText(window.text.coinSize, reagents, GetKeyFromLink(link), minMade or 1)
         anchor = _G[window.button .. (count % 2 == 0 and count - 1 or count)]
     end
     ShowCraftText(window.text, text, anchor, 5, -4)
@@ -587,6 +631,8 @@ local EVENTS = client.isMainline and {
 } or {
     NEW_AUCTION_UPDATE = ReadSellSlot,
 }
+EVENTS.MERCHANT_SHOW = ReadMerchant
+EVENTS.MERCHANT_UPDATE = ReadMerchant
 -- The profession windows load when first opened.
 EVENTS.ADDON_LOADED = InstallProfessions
 
