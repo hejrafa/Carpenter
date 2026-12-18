@@ -187,11 +187,19 @@ end
 -- Tooltip
 -- =========================
 -- The coins as the tooltip's own Sell Price draws them (MoneyFormatter.lua,
--- GameTooltipMoneyFormat). The game's formatter keeps settings it reads in a
--- cache, which must not be filled from here, so it isn't called.
+-- GameTooltipMoneyFormat), but only as tall as the text: the game's 14 px
+-- coins stick out of the 12 px line, and a second line of them right below
+-- the Sell Price leaves a wider gap than any other. The game's formatter
+-- keeps settings it reads in a cache, which must not be filled from here.
+local function GetCoinSize(font)
+    if not (font and font.GetFont) then return 12 end
+    local _, size = font:GetFont()
+    return size and math.floor(size + 0.5) or 12
+end
+
 local function FormatPrice(money, coinSize)
     local useLetters = GetCVarBool("colorblindMode")
-    local icon = ":" .. (coinSize or 14)
+    local icon = ":" .. coinSize
     local parts = {}
     local function Add(amount, coin, letter, always)
         if amount == 0 and not always then return end
@@ -221,9 +229,8 @@ local function AddPriceLine(tooltip, link, sellPrice, bag, slot)
     local key = prices and GetKeyFromLink(link)
     local price = key and prices[key]
     if not price then return false end
-    local text = FormatPrice(price * GetStackSize(link, sellPrice, bag, slot))
-    -- Wrapping like the Sell Price (GameTooltip_AddHighlightLine) keeps the
-    -- coins from making the line taller than the others.
+    local text = FormatPrice(price * GetStackSize(link, sellPrice, bag, slot), GetCoinSize(GameTooltipText))
+    -- Added like the Sell Price (GameTooltip_AddHighlightLine), wrapping.
     tooltip:AddLine(string.format(L.AUCTION_PRICE_LINE or "Auction Price: %s", text), 1, 1, 1, true)
     return true
 end
@@ -288,7 +295,6 @@ end
 -- when the product has one too, what crafting it earns once the auction house
 -- keeps its 5%. Reagents without a price are named, and left out of both.
 local AUCTION_CUT = 0.05
-local CRAFT_COIN_SIZE = 12
 
 local function Colored(color, text)
     if color and color.WrapTextInColorCode then return color:WrapTextInColorCode(text) end
@@ -297,7 +303,7 @@ end
 
 -- Each reagent: { keys = { ... }, count = n, name = "..." }. Retail offers a
 -- reagent in several qualities; the cheapest one known counts.
-local function GetCraftText(reagents, productKey, productCount)
+local function GetCraftText(coinSize, reagents, productKey, productCount)
     local prices = GetPrices()
     if not prices or #reagents == 0 then return nil end
 
@@ -320,15 +326,15 @@ local function GetCraftText(reagents, productKey, productCount)
     local function Add(line) lines[#lines + 1] = line end
     if priced > 0 then
         Add(string.format(L.CRAFT_COST_LINE or "Crafting Cost: %s",
-            Colored(HIGHLIGHT_FONT_COLOR, FormatPrice(cost, CRAFT_COIN_SIZE))))
+            Colored(HIGHLIGHT_FONT_COLOR, FormatPrice(cost, coinSize))))
         if productPrice then
             local earned = math.floor(productPrice * (productCount or 1) * (1 - AUCTION_CUT) + 0.5)
             if earned >= cost then
                 Add(string.format(L.CRAFT_PROFIT_LINE or "Profit: %s",
-                    Colored(GREEN_FONT_COLOR, FormatPrice(earned - cost, CRAFT_COIN_SIZE))))
+                    Colored(GREEN_FONT_COLOR, FormatPrice(earned - cost, coinSize))))
             else
                 Add(string.format(L.CRAFT_LOSS_LINE or "Loss: %s",
-                    Colored(RED_FONT_COLOR, FormatPrice(cost - earned, CRAFT_COIN_SIZE))))
+                    Colored(RED_FONT_COLOR, FormatPrice(cost - earned, coinSize))))
             end
         end
     end
@@ -340,17 +346,20 @@ local function GetCraftText(reagents, productKey, productCount)
 end
 
 -- The lines sit in a frame of their own inside the profession window, so the
--- detail panels that scroll count them in. Classic's panel is narrower.
-local function CreateCraftText(parent, width)
+-- detail panels that scroll count them in. They're written as large as the
+-- reagent names: Forever and Retail write those without a shadow
+-- (ProfessionsReagentSlotTemplate), Classic with one (LargeItemButtonTemplate).
+local function CreateCraftText(parent, width, font)
     local holder = CreateFrame("Frame", nil, parent)
     holder:SetSize(width, 1)
     holder:Hide()
-    local text = holder:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
+    local text = holder:CreateFontString(nil, "ARTWORK", _G[font] and font or "GameFontNormal")
     text:SetPoint("TOPLEFT")
     text:SetWidth(width)
     text:SetJustifyH("LEFT")
     text:SetSpacing(3)
     holder.text = text
+    holder.coinSize = GetCoinSize(text)
     return holder
 end
 
@@ -413,7 +422,8 @@ local function UpdateCraftingForm()
     local schematic = C_TradeSkillUI.GetRecipeSchematic(recipe.recipeID, false)
     local text
     if schematic and schematic.recipeType ~= Enum.TradeskillRecipeType.Salvage then
-        text = GetCraftText(GetSchematicReagents(schematic), GetSchematicProduct(recipe.recipeID, schematic))
+        text = GetCraftText(formText.coinSize, GetSchematicReagents(schematic),
+            GetSchematicProduct(recipe.recipeID, schematic))
     end
     -- Optional reagents, when a recipe has them, go below the basic ones.
     local anchor = form.OptionalReagents:IsShown() and form.OptionalReagents or form.Reagents
@@ -430,7 +440,7 @@ local function InstallCraftingForm()
         UpdateCraftingForm()
     end) then return end
     craftingForm = form
-    formText = CreateCraftText(form, 300)
+    formText = CreateCraftText(form, 300, "GameFontNormal_NoShadow")
 end
 
 -- Classic: the trade skill window, and the craft window Enchanting uses.
@@ -486,7 +496,7 @@ local function UpdateClassicWindow(window, id)
         end
         local link, minMade, maxMade = window.GetProduct(id)
         minMade = minMade or 1
-        text = GetCraftText(reagents, GetKeyFromLink(link), (minMade + (maxMade or minMade)) / 2)
+        text = GetCraftText(window.text.coinSize, reagents, GetKeyFromLink(link), (minMade + (maxMade or minMade)) / 2)
         anchor = _G[window.button .. (count % 2 == 0 and count - 1 or count)]
     end
     ShowCraftText(window.text, text, anchor, 5, -4)
@@ -500,7 +510,7 @@ local function InstallClassicWindows()
         if not window.text and parent and Carpenter:SafeHook(window.hook, function(id)
             UpdateClassicWindow(window, id)
         end) then
-            window.text = CreateCraftText(parent, 270)
+            window.text = CreateCraftText(parent, 270, "GameFontNormal")
         end
     end
 end

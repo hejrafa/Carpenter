@@ -22,6 +22,7 @@ CreateFrame = function(...)
         function text:SetSpacing() end
         function text:SetText(value) self.text = value end
         function text:GetStringHeight() return self.text and 40 or 0 end
+        function text:GetFont() return "Fonts\\FRIZQT__.TTF", 13.2 end
         return text
     end
     return frame
@@ -92,22 +93,26 @@ Enum = {
     TradeskillRecipeType = { Item = 1, Salvage = 2, Enchant = 3, Recraft = 4 },
 }
 
--- The coins as the game draws them in a tooltip.
+-- The coins as the game draws them in a tooltip, but as tall as its text.
+local tooltipFontSize = 12
+GameTooltipText = { GetFont = function() return "Fonts\\FRIZQT__.TTF", tooltipFontSize end }
 local function Coins(text)
-    return (text:gsub("g", "|A:coin-gold:14:14:2:0|a"):gsub("s", "|A:coin-silver:14:14:2:0|a")
-        :gsub("c$", "|A:coin-copper:14:14:2:0|a"))
+    local size = ":" .. tooltipFontSize .. ":" .. tooltipFontSize .. ":2:0|a"
+    return (text:gsub("g", "|A:coin-gold" .. size):gsub("s", "|A:coin-silver" .. size)
+        :gsub("c$", "|A:coin-copper" .. size))
 end
 local function Line(text) return "Auction Price: " .. Coins(text) end
 
--- The profession window's lines: smaller coins, colored amounts.
+-- The profession window's lines: coins as tall as their text (13.2 rounds
+-- to 13), colored amounts.
 local function Color(code)
     return { WrapTextInColorCode = function(_, text) return "|c" .. code .. text .. "|r" end }
 end
 HIGHLIGHT_FONT_COLOR, GREEN_FONT_COLOR = Color("ffffffff"), Color("ff20ff20")
 RED_FONT_COLOR, GRAY_FONT_COLOR = Color("ffff2020"), Color("ff808080")
 local function CraftCoins(text)
-    return (text:gsub("g", "|A:coin-gold:12:12:2:0|a"):gsub("s", "|A:coin-silver:12:12:2:0|a")
-        :gsub("c$", "|A:coin-copper:12:12:2:0|a"))
+    return (text:gsub("g", "|A:coin-gold:13:13:2:0|a"):gsub("s", "|A:coin-silver:13:13:2:0|a")
+        :gsub("c$", "|A:coin-copper:13:13:2:0|a"))
 end
 local function Cost(text) return "Crafting Cost: |cffffffff" .. CraftCoins(text) .. "|r" end
 local function Profit(text) return "Profit: |cff20ff20" .. CraftCoins(text) .. "|r" end
@@ -188,6 +193,9 @@ Fire(frame, "COMMODITY_SEARCH_RESULTS_UPDATED", SCALE)
 assertEqual(ScaleTip(1), Line("16s 94c"), "the lowest listed price shows")
 assertEqual(ScaleTip(3), Line("50s 82c"), "a stack shows the price of the whole stack, like the Sell Price")
 assertEqual(ScaleTip(1, ItemRefTooltip), Line("16s 94c"), "a clicked chat link shows it too")
+tooltipFontSize = 14
+assertEqual(ScaleTip(1), Line("16s 94c"), "larger tooltip text gets larger coins")
+tooltipFontSize = 12
 assertEqual(ScaleTip(1, H.Frame()), nil, "other tooltips are left alone")
 
 -- A bag item's link comes from its GUID, as the game's own lookup does it.
@@ -308,13 +316,14 @@ local minimized = false
 ProfessionsUtil = { IsCraftingMinimized = function() return minimized end }
 
 -- The profession window loads when it first opens.
+GameFontNormal_NoShadow = {}
 local form = H.Frame({ Reagents = H.Frame(), OptionalReagents = H.Frame({ shown = false }) })
 function form:Init(recipeInfo) self.isRecraft = recipeInfo and recipeInfo.isRecraft or false end
 ProfessionsFrame = { CraftingPage = { SchematicForm = form } }
 Fire(frame, "ADDON_LOADED", "Blizzard_Professions")
 local cost = H.createdFrames[#H.createdFrames]
 assertEqual(cost.parent, form, "the lines go in the crafting page's recipe panel")
-assertEqual(cost.text.template, "GameFontNormalSmall", "they're written like the Reagents label")
+assertEqual(cost.text.template, "GameFontNormal_NoShadow", "they're written as large as the reagent names, in gold")
 
 form:Init({ recipeID = 1 })
 assertEqual(cost.shown, false, "a recipe with no price at all shows no lines")
@@ -498,6 +507,7 @@ for index = 1, 8 do H.NamedFrame("TradeSkillReagent" .. index) end
 Fire(frame, "ADDON_LOADED", "Blizzard_TradeSkillUI")
 local tradeCost = H.createdFrames[#H.createdFrames]
 assertEqual(tradeCost.parent, tradeDetail, "the lines go in the trade skill's scrolling details")
+assertEqual(tradeCost.text.template, "GameFontNormal", "Classic's reagent names have a shadow, and so do the lines")
 
 listed[2] = { link = Link(DEVILSAUR, "Devilsaur Leather"), count = 5, buyout = 100000 }
 PlaceAuctionBid("list", 2, 100000)
