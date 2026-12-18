@@ -6,6 +6,8 @@
 --     the player's own when they post something nobody else sells.
 --   Classic: the old auction house lists nothing while selling, so there it's
 --     the price the player posts at, or pays as a buyout.
+-- The profession window adds up what a recipe's reagents cost at those prices
+-- and, when the product has one, what crafting it earns.
 local _, ns = ...
 local L = (ns and ns.L) or (Carpenter and Carpenter.L) or {}
 
@@ -20,6 +22,7 @@ local GetItemInfoInstant = (C_Item and C_Item.GetItemInfoInstant) or _G.GetItemI
 local CLASS_WEAPON, CLASS_ARMOR = 2, 4
 
 local eventFrame = CreateFrame("Frame")
+local UpdateCraftCosts
 
 local function IsEnabled()
     return Carpenter:IsEnabled(FEATURE_KEY)
@@ -112,6 +115,7 @@ local function ReadListing(count, hasAll, getAuction)
     for key, price in pairs(lowest) do
         Remember(key, price)
     end
+    UpdateCraftCosts()
 end
 
 local function ReadCommodities(itemID)
@@ -145,6 +149,7 @@ local function OnPosted(itemLocation, price)
     -- With others selling it too, the lowest of them is the price.
     if key and not lastListing[key] then
         Remember(key, price)
+        UpdateCraftCosts()
     end
 end
 
@@ -165,6 +170,7 @@ end
 local function OnClassicPosted(_, buyout, _, stackSize)
     if IsEnabled() and buyout then
         Remember(sellKey, buyout / math.max(stackSize or 1, 1))
+        UpdateCraftCosts()
     end
 end
 
@@ -173,6 +179,7 @@ local function OnClassicBid(listType, index, bid)
     local _, _, count, _, _, _, _, _, _, buyout = GetAuctionItemInfo(listType, index)
     if buyout and buyout > 0 and bid and bid >= buyout then
         Remember(GetKeyFromLink(GetAuctionItemLink(listType, index)), buyout / math.max(count or 1, 1))
+        UpdateCraftCosts()
     end
 end
 
@@ -182,17 +189,18 @@ end
 -- The coins as the tooltip's own Sell Price draws them (MoneyFormatter.lua,
 -- GameTooltipMoneyFormat). The game's formatter keeps settings it reads in a
 -- cache, which must not be filled from here, so it isn't called.
-local function FormatPrice(money)
+local function FormatPrice(money, coinSize)
     local useLetters = GetCVarBool("colorblindMode")
+    local icon = ":" .. (coinSize or 14)
     local parts = {}
-    local function Add(amount, coin, letter)
-        if amount == 0 then return end
+    local function Add(amount, coin, letter, always)
+        if amount == 0 and not always then return end
         parts[#parts + 1] = BreakUpLargeNumbers(amount)
-            .. (useLetters and letter or "|A:coin-" .. coin .. ":14:14:2:0|a")
+            .. (useLetters and letter or "|A:coin-" .. coin .. icon .. icon .. ":2:0|a")
     end
     Add(math.floor(money / 10000), "gold", GOLD_AMOUNT_SYMBOL)
     Add(math.floor(money / 100) % 100, "silver", SILVER_AMOUNT_SYMBOL)
-    Add(money % 100, "copper", COPPER_AMOUNT_SYMBOL)
+    Add(money % 100, "copper", COPPER_AMOUNT_SYMBOL, money == 0)
     return table.concat(parts, " ")
 end
 
@@ -272,6 +280,257 @@ local function HookClassicTooltip(tooltip)
 end
 
 -- =========================
+-- Crafting cost
+-- =========================
+-- Below a recipe's reagents: what they cost at the remembered prices and,
+-- when the product has one too, what crafting it earns once the auction house
+-- keeps its 5%. Reagents without a price are named, and left out of both.
+local AUCTION_CUT = 0.05
+local CRAFT_COIN_SIZE = 12
+
+local function Colored(color, text)
+    if color and color.WrapTextInColorCode then return color:WrapTextInColorCode(text) end
+    return text
+end
+
+-- Each reagent: { keys = { ... }, count = n, name = "..." }. Retail offers a
+-- reagent in several qualities; the cheapest one known counts.
+local function GetCraftText(reagents, productKey, productCount)
+    local prices = GetPrices()
+    if not prices or #reagents == 0 then return nil end
+
+    local cost, priced, missing = 0, 0, {}
+    for _, reagent in ipairs(reagents) do
+        local price
+        for _, key in ipairs(reagent.keys) do
+            if prices[key] and (not price or prices[key] < price) then price = prices[key] end
+        end
+        if price then
+            cost, priced = cost + price * reagent.count, priced + 1
+        else
+            missing[#missing + 1] = reagent.name or UNKNOWN or "?"
+        end
+    end
+    local productPrice = productKey and prices[productKey]
+    if priced == 0 and not productPrice then return nil end
+
+    local lines = {}
+    local function Add(line) lines[#lines + 1] = line end
+    if priced > 0 then
+        Add(string.format(L.CRAFT_COST_LINE or "Crafting Cost: %s",
+            Colored(HIGHLIGHT_FONT_COLOR, FormatPrice(cost, CRAFT_COIN_SIZE))))
+        if productPrice then
+            local earned = math.floor(productPrice * (productCount or 1) * (1 - AUCTION_CUT) + 0.5)
+            if earned >= cost then
+                Add(string.format(L.CRAFT_PROFIT_LINE or "Profit: %s",
+                    Colored(GREEN_FONT_COLOR, FormatPrice(earned - cost, CRAFT_COIN_SIZE))))
+            else
+                Add(string.format(L.CRAFT_LOSS_LINE or "Loss: %s",
+                    Colored(RED_FONT_COLOR, FormatPrice(cost - earned, CRAFT_COIN_SIZE))))
+            end
+        end
+    end
+    if #missing > 0 then
+        Add(Colored(GRAY_FONT_COLOR, string.format(L.CRAFT_NO_PRICE_LINE or "No price yet: %s",
+            table.concat(missing, ", "))))
+    end
+    return table.concat(lines, "\n")
+end
+
+-- The lines sit in a frame of their own inside the profession window, so the
+-- detail panels that scroll count them in. Classic's panel is narrower.
+local function CreateCraftText(parent, width)
+    local holder = CreateFrame("Frame", nil, parent)
+    holder:SetSize(width, 1)
+    holder:Hide()
+    local text = holder:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
+    text:SetPoint("TOPLEFT")
+    text:SetWidth(width)
+    text:SetJustifyH("LEFT")
+    text:SetSpacing(3)
+    holder.text = text
+    return holder
+end
+
+local function ShowCraftText(holder, text, anchor, x, y)
+    if not text or not anchor then
+        holder:Hide()
+        return
+    end
+    holder:ClearAllPoints()
+    holder:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", x, y)
+    holder.text:SetText(text)
+    holder:SetHeight(math.max(1, holder.text:GetStringHeight() or 1))
+    holder:Show()
+end
+
+-- Retail and Forever: the schematic form of the crafting page. Its Init runs
+-- for every recipe the player selects and every time the page redraws.
+local craftingForm, formText, formRecipe
+
+local function GetSchematicReagents(schematic)
+    local reagents = {}
+    for _, slot in ipairs(schematic.reagentSlotSchematics or {}) do
+        if slot.reagentType == Enum.CraftingReagentType.Basic and slot.required then
+            local keys, name, isItem = {}, nil, false
+            for _, option in ipairs(slot.reagents or {}) do
+                if option.itemID then
+                    isItem = true
+                    keys[#keys + 1] = GetKey(option.itemID)
+                    name = name or GetItemInfo(option.itemID)
+                end
+            end
+            -- Currencies have no price at the auction house.
+            if isItem then
+                reagents[#reagents + 1] = { keys = keys, count = slot.quantityRequired or 1, name = name }
+            end
+        end
+    end
+    return reagents
+end
+
+local function GetSchematicProduct(recipeID, schematic)
+    local itemID = schematic.outputItemID
+    if not itemID then return nil end
+    local output = C_TradeSkillUI.GetRecipeOutputItemData(recipeID)
+    local key = GetKeyFromLink(ReadableString(output and output.hyperlink)) or GetKey(itemID)
+    local made = ((schematic.quantityMin or 1) + (schematic.quantityMax or schematic.quantityMin or 1)) / 2
+    return key, made
+end
+
+local function UpdateCraftingForm()
+    if not formText then return end
+    local form, recipe = craftingForm, formRecipe
+    local minimized = ProfessionsUtil and ProfessionsUtil.IsCraftingMinimized and ProfessionsUtil.IsCraftingMinimized()
+    -- Recrafting changes an item the player already has.
+    if not IsEnabled() or not recipe or form.isRecraft or minimized or not form.Reagents:IsShown() then
+        formText:Hide()
+        return
+    end
+
+    local schematic = C_TradeSkillUI.GetRecipeSchematic(recipe.recipeID, false)
+    local text
+    if schematic and schematic.recipeType ~= Enum.TradeskillRecipeType.Salvage then
+        text = GetCraftText(GetSchematicReagents(schematic), GetSchematicProduct(recipe.recipeID, schematic))
+    end
+    -- Optional reagents, when a recipe has them, go below the basic ones.
+    local anchor = form.OptionalReagents:IsShown() and form.OptionalReagents or form.Reagents
+    ShowCraftText(formText, text, anchor, 0, -10)
+end
+
+local function InstallCraftingForm()
+    if craftingForm then return end
+    local page = ProfessionsFrame and ProfessionsFrame.CraftingPage
+    local form = page and page.SchematicForm
+    if not form or not form.Reagents or not form.OptionalReagents then return end
+    if not Carpenter:SafeHook(form, "Init", function(_, recipeInfo)
+        formRecipe = recipeInfo
+        UpdateCraftingForm()
+    end) then return end
+    craftingForm = form
+    formText = CreateCraftText(form, 300)
+end
+
+-- Classic: the trade skill window, and the craft window Enchanting uses.
+-- Reagent buttons go two to a row; the lines go below the last row.
+local CLASSIC_WINDOWS = {
+    {
+        hook = "TradeSkillFrame_SetSelection",
+        parent = "TradeSkillDetailScrollChildFrame",
+        scroll = "TradeSkillDetailScrollFrame",
+        button = "TradeSkillReagent",
+        IsHeader = function(id) return select(2, GetTradeSkillInfo(id)) == "header" end,
+        GetSelection = function() return GetTradeSkillSelectionIndex() end,
+        GetNumReagents = function(id) return GetTradeSkillNumReagents(id) end,
+        GetReagent = function(id, index)
+            local name, _, count = GetTradeSkillReagentInfo(id, index)
+            return name, count, GetTradeSkillReagentItemLink(id, index)
+        end,
+        GetProduct = function(id) return GetTradeSkillItemLink(id), GetTradeSkillNumMade(id) end,
+    },
+    {
+        hook = "CraftFrame_SetSelection",
+        parent = "CraftDetailScrollChildFrame",
+        scroll = "CraftDetailScrollFrame",
+        button = "CraftReagent",
+        IsHeader = function(id) return select(3, GetCraftInfo(id)) == "header" end,
+        GetSelection = function() return GetCraftSelectionIndex() end,
+        GetNumReagents = function(id) return GetCraftNumReagents(id) end,
+        GetReagent = function(id, index)
+            local name, _, count = GetCraftReagentInfo(id, index)
+            return name, count, GetCraftReagentItemLink(id, index)
+        end,
+        -- Most crafts are enchantments, whose links aren't items.
+        GetProduct = function(id)
+            if not GetCraftNumMade then return GetCraftItemLink(id) end
+            return GetCraftItemLink(id), GetCraftNumMade(id)
+        end,
+    },
+}
+
+local function UpdateClassicWindow(window, id)
+    if not window.text then return end
+    id = id or window.GetSelection()
+    -- Clicking a header only folds the list; the recipe shown stays.
+    if id and id > 0 and window.IsHeader(id) then return end
+
+    local text, anchor
+    if IsEnabled() and id and id > 0 then
+        local reagents = {}
+        local count = window.GetNumReagents(id) or 0
+        for index = 1, count do
+            local name, needed, link = window.GetReagent(id, index)
+            reagents[#reagents + 1] = { keys = { GetKeyFromLink(link) }, count = needed or 1, name = name }
+        end
+        local link, minMade, maxMade = window.GetProduct(id)
+        minMade = minMade or 1
+        text = GetCraftText(reagents, GetKeyFromLink(link), (minMade + (maxMade or minMade)) / 2)
+        anchor = _G[window.button .. (count % 2 == 0 and count - 1 or count)]
+    end
+    ShowCraftText(window.text, text, anchor, 5, -4)
+    local scroll = _G[window.scroll]
+    if scroll and scroll.UpdateScrollChildRect then scroll:UpdateScrollChildRect() end
+end
+
+local function InstallClassicWindows()
+    for _, window in ipairs(CLASSIC_WINDOWS) do
+        local parent = _G[window.parent]
+        if not window.text and parent and Carpenter:SafeHook(window.hook, function(id)
+            UpdateClassicWindow(window, id)
+        end) then
+            window.text = CreateCraftText(parent, 270)
+        end
+    end
+end
+
+local function InstallProfessions()
+    if client.isMainline then
+        InstallCraftingForm()
+    else
+        InstallClassicWindows()
+    end
+end
+
+-- Prices learned while the profession window is open show at once.
+function UpdateCraftCosts()
+    if client.isMainline then
+        if craftingForm and craftingForm:IsShown() then UpdateCraftingForm() end
+        return
+    end
+    for _, window in ipairs(CLASSIC_WINDOWS) do
+        local parent = window.text and _G[window.parent]
+        if parent and parent:IsVisible() then UpdateClassicWindow(window) end
+    end
+end
+
+local function HideCraftCosts()
+    if formText then formText:Hide() end
+    for _, window in ipairs(CLASSIC_WINDOWS) do
+        if window.text then window.text:Hide() end
+    end
+end
+
+-- =========================
 -- Feature
 -- =========================
 local EVENTS = client.isMainline and {
@@ -282,6 +541,8 @@ local EVENTS = client.isMainline and {
 } or {
     NEW_AUCTION_UPDATE = ReadSellSlot,
 }
+-- The profession windows load when first opened.
+EVENTS.ADDON_LOADED = InstallProfessions
 
 eventFrame:SetScript("OnEvent", function(_, event, ...)
     EVENTS[event](...)
@@ -312,13 +573,16 @@ local feature = {}
 
 function feature:Enable()
     Install()
+    InstallProfessions()
     for event in pairs(EVENTS) do
         Carpenter:SafeRegisterEvent(eventFrame, event)
     end
+    UpdateCraftCosts()
 end
 
 function feature:Disable()
     eventFrame:UnregisterAllEvents()
+    HideCraftCosts()
 end
 
 Carpenter:RegisterFeature(FEATURE_KEY, feature)

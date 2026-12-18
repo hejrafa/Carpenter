@@ -1,7 +1,8 @@
 #!/usr/bin/env lua
 -- Offline fixture checks for Auction Price: the price an item goes for at the
 -- auction house is remembered when the player sells or buys it, and shows in
--- its tooltip for as many items as the game's Sell Price counts.
+-- its tooltip for as many items as the game's Sell Price counts. The
+-- profession window adds up a recipe's reagents and its profit at those prices.
 
 local repo = arg and arg[1] or "."
 if repo:sub(-1) == "/" then repo = repo:sub(1, -2) end
@@ -11,15 +12,40 @@ local assertEqual, assertTrue = H.assertEqual, H.assertTrue
 H.installCreateFrame()
 H.installHooks()
 
+-- The crafting cost lines are a font string in a frame of Carpenter's own.
+local NewFrame = CreateFrame
+CreateFrame = function(...)
+    local frame = NewFrame(...)
+    function frame:CreateFontString(_, _, template)
+        local text = H.Frame({ parent = self, template = template })
+        function text:SetJustifyH() end
+        function text:SetSpacing() end
+        function text:SetText(value) self.text = value end
+        function text:GetStringHeight() return self.text and 40 or 0 end
+        return text
+    end
+    return frame
+end
+
 -- =========================
 -- Game state
 -- =========================
 local SCALE, DUST, CLOAK = 15415, 16204, 6667
+local RUGGED, DEVILSAUR, HIDE, THREAD, LEGGINGS = 8170, 15417, 15407, 14341, 15062
+local QUALITY1, QUALITY2, POTION = 190311, 190312, 13446
 -- itemID -> vendor price, class. Vendors don't buy enchanting dust.
 local items = {
     [SCALE] = { vendor = 500, class = 7 },
-    [DUST] = { vendor = 0, class = 7 },
+    [DUST] = { vendor = 0, class = 7, name = "Illusion Dust" },
     [CLOAK] = { vendor = 900, class = 4 },
+    [RUGGED] = { vendor = 250, class = 7, name = "Rugged Leather" },
+    [DEVILSAUR] = { vendor = 500, class = 7, name = "Devilsaur Leather" },
+    [HIDE] = { vendor = 1000, class = 7, name = "Cured Rugged Hide" },
+    [THREAD] = { vendor = 1250, class = 7, name = "Rune Thread" },
+    [LEGGINGS] = { vendor = 20000, class = 4, name = "Devilsaur Leggings" },
+    [QUALITY1] = { vendor = 10, class = 7, name = "Ore" },
+    [QUALITY2] = { vendor = 10, class = 7, name = "Ore" },
+    [POTION] = { vendor = 100, class = 0, name = "Major Healing Potion" },
 }
 local realm, faction, level = "CAMWOW EU5 Realm 2 PvP", "Horde", 30
 local activeRules = {}
@@ -33,7 +59,7 @@ local function IDOf(link) return tonumber(link) or tonumber(link:match("item:(%d
 C_Item = {
     GetItemInfo = function(link)
         local item = items[IDOf(link)]
-        return "Name", link, 2, level, 1, "Type", "SubType", 20, "", 1, item.vendor, item.class
+        return item.name or "Name", link, 2, level, 1, "Type", "SubType", 20, "", 1, item.vendor, item.class
     end,
     GetItemInfoInstant = function(item)
         return IDOf(item), "Type", "SubType", "", 1, items[IDOf(item)].class, 0
@@ -62,6 +88,8 @@ Enum = {
     GameRule = { PvPRuleset = 1, RPRuleset = 2, HardcoreRuleset = 3 },
     TooltipDataType = { Item = 0 },
     TooltipDataLineType = { None = 0, SellPrice = 11 },
+    CraftingReagentType = { Modifying = 0, Basic = 1, Finishing = 2 },
+    TradeskillRecipeType = { Item = 1, Salvage = 2, Enchant = 3, Recraft = 4 },
 }
 
 -- The coins as the game draws them in a tooltip.
@@ -70,6 +98,22 @@ local function Coins(text)
         :gsub("c$", "|A:coin-copper:14:14:2:0|a"))
 end
 local function Line(text) return "Auction Price: " .. Coins(text) end
+
+-- The profession window's lines: smaller coins, colored amounts.
+local function Color(code)
+    return { WrapTextInColorCode = function(_, text) return "|c" .. code .. text .. "|r" end }
+end
+HIGHLIGHT_FONT_COLOR, GREEN_FONT_COLOR = Color("ffffffff"), Color("ff20ff20")
+RED_FONT_COLOR, GRAY_FONT_COLOR = Color("ffff2020"), Color("ff808080")
+local function CraftCoins(text)
+    return (text:gsub("g", "|A:coin-gold:12:12:2:0|a"):gsub("s", "|A:coin-silver:12:12:2:0|a")
+        :gsub("c$", "|A:coin-copper:12:12:2:0|a"))
+end
+local function Cost(text) return "Crafting Cost: |cffffffff" .. CraftCoins(text) .. "|r" end
+local function Profit(text) return "Profit: |cff20ff20" .. CraftCoins(text) .. "|r" end
+local function Loss(text) return "Loss: |cffff2020" .. CraftCoins(text) .. "|r" end
+local function NoPrice(names) return "|cff808080No price yet: " .. names .. "|r" end
+local function Lines(...) return table.concat({ ... }, "\n") end
 
 -- =========================
 -- Retail and Forever
@@ -102,8 +146,9 @@ local function InstallModern(client)
         RegisterFeature = H.captureFeature("auctionPriceEnabled"),
     })
     H.load("Modules/AuctionPrice.lua")
+    local events = H.createdFrames[#H.createdFrames]
     H.features.auctionPriceEnabled:Enable()
-    return H.createdFrames[#H.createdFrames]
+    return events
 end
 
 local function Fire(frame, event, ...)
@@ -230,6 +275,103 @@ CarpenterDB.auctionPriceEnabled = true
 H.features.auctionPriceEnabled:Enable()
 assertEqual(ScaleTip(1), Line("15s"), "turned on again, the old prices are still there")
 
+-- =========================
+-- Forever's profession window
+-- =========================
+local function Slot(count, ...)
+    local options = {}
+    for _, itemID in ipairs({ ... }) do options[#options + 1] = { itemID = itemID } end
+    return { reagentType = Enum.CraftingReagentType.Basic, required = true, quantityRequired = count, reagents = options }
+end
+local schematics = {
+    -- Devilsaur Leggings
+    [1] = { recipeType = Enum.TradeskillRecipeType.Item, outputItemID = LEGGINGS, quantityMin = 1, quantityMax = 1,
+        reagentSlotSchematics = { Slot(30, RUGGED), Slot(14, DEVILSAUR), Slot(1, HIDE), Slot(1, THREAD) } },
+    -- Any of two qualities of ore; a currency and an optional reagent don't count.
+    [2] = { recipeType = Enum.TradeskillRecipeType.Item, outputItemID = POTION, quantityMin = 2, quantityMax = 4,
+        reagentSlotSchematics = {
+            Slot(2, QUALITY1, QUALITY2),
+            { reagentType = Enum.CraftingReagentType.Basic, required = true, quantityRequired = 5, reagents = { { currencyID = 2245 } } },
+            { reagentType = Enum.CraftingReagentType.Modifying, required = false, quantityRequired = 1, reagents = { { itemID = THREAD } } },
+        } },
+    [3] = { recipeType = Enum.TradeskillRecipeType.Enchant, reagentSlotSchematics = { Slot(1, 999001) } },
+    [4] = { recipeType = Enum.TradeskillRecipeType.Salvage, reagentSlotSchematics = { Slot(5, RUGGED) } },
+}
+local outputs = { [1] = Link(LEGGINGS, "Devilsaur Leggings"), [2] = Link(POTION, "Major Healing Potion") }
+items[999001] = { vendor = 0, class = 7, name = "Strange Dust" }
+C_TradeSkillUI = {
+    GetRecipeSchematic = function(recipeID) return schematics[recipeID] end,
+    GetRecipeOutputItemData = function(recipeID) return { hyperlink = outputs[recipeID] } end,
+}
+local minimized = false
+ProfessionsUtil = { IsCraftingMinimized = function() return minimized end }
+
+-- The profession window loads when it first opens.
+local form = H.Frame({ Reagents = H.Frame(), OptionalReagents = H.Frame({ shown = false }) })
+function form:Init(recipeInfo) self.isRecraft = recipeInfo and recipeInfo.isRecraft or false end
+ProfessionsFrame = { CraftingPage = { SchematicForm = form } }
+Fire(frame, "ADDON_LOADED", "Blizzard_Professions")
+local cost = H.createdFrames[#H.createdFrames]
+assertEqual(cost.parent, form, "the lines go in the crafting page's recipe panel")
+assertEqual(cost.text.template, "GameFontNormalSmall", "they're written like the Reagents label")
+
+form:Init({ recipeID = 1 })
+assertEqual(cost.shown, false, "a recipe with no price at all shows no lines")
+commodities[RUGGED], commodities[DEVILSAUR] = { { unitPrice = 300 } }, { { unitPrice = 20000 } }
+Fire(frame, "COMMODITY_SEARCH_RESULTS_UPDATED", RUGGED)
+Fire(frame, "COMMODITY_SEARCH_RESULTS_UPDATED", DEVILSAUR)
+assertEqual(cost.shown, true, "a recipe with a priced reagent shows its cost")
+assertEqual(cost.text.text, Lines(Cost("28g 90s"), NoPrice("Cured Rugged Hide, Rune Thread")),
+    "known reagents add up for the whole recipe, and the others are named")
+assertEqual(cost.points[1][2], form.Reagents, "the lines sit below the reagents")
+
+-- Prices learned with the window open show at once.
+auctions[LEGGINGS] = { { itemLink = Link(LEGGINGS, "Devilsaur Leggings"), buyoutAmount = 400000 } }
+Fire(frame, "ITEM_SEARCH_RESULTS_UPDATED", { itemID = LEGGINGS })
+assertEqual(cost.text.text, Lines(Cost("28g 90s"), Profit("9g 10s"), NoPrice("Cured Rugged Hide, Rune Thread")),
+    "the profit is the sale after the auction house's 5%, less the reagents")
+commodities[HIDE] = { { unitPrice = 500000 } }
+Fire(frame, "COMMODITY_SEARCH_RESULTS_UPDATED", HIDE)
+assertEqual(cost.text.text, Lines(Cost("78g 90s"), Loss("40g 90s"), NoPrice("Rune Thread")),
+    "costing more than it sells for is a loss")
+
+-- Before the reagents and product are priced, there's nothing to show.
+form:Init({ recipeID = 3 })
+assertEqual(cost.shown, false, "a recipe with no price at all shows no lines")
+
+commodities[QUALITY1], commodities[QUALITY2] = { { unitPrice = 500 } }, { { unitPrice = 300 } }
+Fire(frame, "COMMODITY_SEARCH_RESULTS_UPDATED", QUALITY1)
+Fire(frame, "COMMODITY_SEARCH_RESULTS_UPDATED", QUALITY2)
+commodities[POTION] = { { unitPrice = 1000 } }
+Fire(frame, "COMMODITY_SEARCH_RESULTS_UPDATED", POTION)
+form.OptionalReagents:Show()
+form:Init({ recipeID = 2 })
+assertEqual(cost.text.text, Lines(Cost("6s"), Profit("22s 50c")),
+    "the cheaper quality counts, currencies and optional reagents don't, and three potions on average are made")
+assertEqual(cost.points[1][2], form.OptionalReagents, "optional reagents push the lines down")
+form.OptionalReagents:Hide()
+
+form:Init({ recipeID = 1, isRecraft = true })
+assertEqual(cost.shown, false, "recrafting an item shows no cost")
+form:Init({ recipeID = 4 })
+assertEqual(cost.shown, false, "salvaging shows no cost")
+minimized = true
+form:Init({ recipeID = 1 })
+assertEqual(cost.shown, false, "the small crafting window has no room for the lines")
+minimized = false
+form:Init({ recipeID = 1 })
+assertEqual(cost.shown, true, "the full window shows them again")
+
+CarpenterDB.auctionPriceEnabled = false
+H.features.auctionPriceEnabled:Disable()
+assertEqual(cost.shown, false, "turning the option off hides the lines")
+form:Init({ recipeID = 1 })
+assertEqual(cost.shown, false, "and they stay hidden")
+CarpenterDB.auctionPriceEnabled = true
+H.features.auctionPriceEnabled:Enable()
+assertEqual(cost.shown, true, "turning it on again brings them back")
+ProfessionsFrame = nil
+
 -- Retail: one auction house for both factions, and a price per item level.
 realm, faction = "Draenor", "Horde"
 frame = InstallModern({ isMainline = true, isRetail = true })
@@ -288,8 +430,8 @@ H.carpenter({
     RegisterFeature = H.captureFeature("auctionPriceEnabled"),
 })
 H.load("Modules/AuctionPrice.lua")
-H.features.auctionPriceEnabled:Enable()
 frame = H.createdFrames[#H.createdFrames]
+H.features.auctionPriceEnabled:Enable()
 
 bagStacks["0-1"] = { link = Link(SCALE, "Blue Dragonscale"), price = 1500 }
 bagStacks["0-2"] = { link = Link(DUST, "Illusion Dust") }
@@ -318,5 +460,79 @@ ItemRefTooltip:SetHyperlink(Link(SCALE, "Blue Dragonscale"))
 assertEqual(ItemRefTooltip.lines[1], Line("20s"), "a clicked chat link shows one item's price")
 ItemRefTooltip:SetHyperlink(Link(SCALE, "Blue Dragonscale"))
 assertEqual(ItemRefTooltip.shown, false, "clicking the link again still closes its tooltip")
+
+-- =========================
+-- Classic's trade skill and craft windows
+-- =========================
+local tradeSkills = {
+    [1] = { header = true },
+    [2] = { product = Link(LEGGINGS, "Devilsaur Gauntlets"), reagents = { { DEVILSAUR, "Devilsaur Leather", 8 }, { THREAD, "Rune Thread", 2 } } },
+    [3] = { product = Link(SCALE, "Blue Dragonscale"), made = { 2, 4 },
+        reagents = { { DUST, "Illusion Dust", 1 }, { THREAD, "Rune Thread", 1 }, { DEVILSAUR, "Devilsaur Leather", 1 } } },
+}
+local selectedTrade
+GetTradeSkillInfo = function(id) return "Recipe", tradeSkills[id].header and "header" or "optimal" end
+GetTradeSkillSelectionIndex = function() return selectedTrade end
+GetTradeSkillNumReagents = function(id) return #(tradeSkills[id].reagents or {}) end
+GetTradeSkillReagentInfo = function(id, index)
+    local reagent = tradeSkills[id].reagents[index]
+    return reagent[2], 133611, reagent[3], 0
+end
+GetTradeSkillReagentItemLink = function(id, index)
+    local reagent = tradeSkills[id].reagents[index]
+    return Link(reagent[1], reagent[2])
+end
+GetTradeSkillItemLink = function(id) return tradeSkills[id].product end
+GetTradeSkillNumMade = function(id) local made = tradeSkills[id].made or { 1, 1 } return made[1], made[2] end
+TradeSkillFrame_SetSelection = function(id) selectedTrade = id end
+
+-- The trade skill window loads when it first opens.
+local tradeDetail = H.NamedFrame("TradeSkillDetailScrollChildFrame")
+local scrollUpdates = 0
+H.NamedFrame("TradeSkillDetailScrollFrame").UpdateScrollChildRect = function() scrollUpdates = scrollUpdates + 1 end
+for index = 1, 8 do H.NamedFrame("TradeSkillReagent" .. index) end
+Fire(frame, "ADDON_LOADED", "Blizzard_TradeSkillUI")
+local tradeCost = H.createdFrames[#H.createdFrames]
+assertEqual(tradeCost.parent, tradeDetail, "the lines go in the trade skill's scrolling details")
+
+listed[2] = { link = Link(DEVILSAUR, "Devilsaur Leather"), count = 5, buyout = 100000 }
+PlaceAuctionBid("list", 2, 100000)
+TradeSkillFrame_SetSelection(2)
+assertEqual(tradeCost.text.text, Lines(Cost("16g"), NoPrice("Rune Thread")), "the bought leather prices the recipe")
+assertEqual(tradeCost.points[1][2], TradeSkillReagent1, "two reagents make one row")
+assertTrue(scrollUpdates > 0, "the details scroll far enough to show the lines")
+
+slotName, slotID = "Rune Thread", THREAD
+Fire(frame, "NEW_AUCTION_UPDATE")
+PostAuction(100, 5000, 2, 5, 1)
+assertEqual(tradeCost.text.text, Cost("16g 20s"), "posting thread with the window open prices it at once")
+
+TradeSkillFrame_SetSelection(3)
+assertEqual(tradeCost.text.text, Lines(Cost("2g 40s"), Loss("1g 83s")),
+    "three scales on average sell for less than their reagents cost")
+assertEqual(tradeCost.points[1][2], TradeSkillReagent3, "the third reagent starts the last row")
+TradeSkillFrame_SetSelection(1)
+assertEqual(tradeCost.shown, true, "folding a header keeps the recipe's lines")
+assertEqual(tradeCost.text.text, Lines(Cost("2g 40s"), Loss("1g 83s")), "folding a header keeps the recipe shown")
+
+-- Enchanting has its own window, and enchantments aren't items. Classic Era
+-- has no GetCraftNumMade.
+local crafts = { [1] = { reagents = { { DUST, "Illusion Dust", 2 } } } }
+GetCraftInfo = function() return "Enchant Bracer - Minor Health", "", "optimal" end
+GetCraftSelectionIndex = function() return 1 end
+GetCraftNumReagents = function(id) return #crafts[id].reagents end
+GetCraftReagentInfo = function(id, index) local reagent = crafts[id].reagents[index] return reagent[2], 1, reagent[3], 0 end
+GetCraftReagentItemLink = function(id, index) local reagent = crafts[id].reagents[index] return Link(reagent[1], reagent[2]) end
+GetCraftItemLink = function() return "|cffffffff|Henchant:7418|h[Enchant Bracer - Minor Health]|h|r" end
+CraftFrame_SetSelection = function() end
+H.NamedFrame("CraftDetailScrollChildFrame")
+H.NamedFrame("CraftDetailScrollFrame").UpdateScrollChildRect = function() end
+for index = 1, 8 do H.NamedFrame("CraftReagent" .. index) end
+Fire(frame, "ADDON_LOADED", "Blizzard_CraftUI")
+local craftCost = H.createdFrames[#H.createdFrames]
+assertTrue(craftCost ~= tradeCost, "the craft window gets lines of its own")
+CraftFrame_SetSelection(1)
+assertEqual(craftCost.text.text, Cost("60s"), "an enchantment shows what its reagents cost")
+assertEqual(craftCost.points[1][2], CraftReagent1, "below its one reagent")
 
 print("auction-price fixtures passed")
