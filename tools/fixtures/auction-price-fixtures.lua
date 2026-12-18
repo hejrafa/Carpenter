@@ -41,8 +41,8 @@ local items = {
     [CLOAK] = { vendor = 900, class = 4 },
     [RUGGED] = { vendor = 250, class = 7, name = "Rugged Leather" },
     [DEVILSAUR] = { vendor = 500, class = 7, name = "Devilsaur Leather" },
-    [HIDE] = { vendor = 1000, class = 7, name = "Cured Rugged Hide" },
-    [THREAD] = { vendor = 1250, class = 7, name = "Rune Thread" },
+    [HIDE] = { vendor = 0, class = 7, name = "Cured Rugged Hide" },
+    [THREAD] = { vendor = 25, class = 7, name = "Rune Thread" },
     [LEGGINGS] = { vendor = 20000, class = 4, name = "Devilsaur Leggings" },
     [QUALITY1] = { vendor = 10, class = 7, name = "Ore" },
     [QUALITY2] = { vendor = 10, class = 7, name = "Ore" },
@@ -326,23 +326,24 @@ assertEqual(cost.parent, form, "the lines go in the crafting page's recipe panel
 assertEqual(cost.text.template, "GameFontNormal_NoShadow", "they're written as large as the reagent names, in gold")
 
 form:Init({ recipeID = 1 })
-assertEqual(cost.shown, false, "a recipe with no price at all shows no lines")
+assertEqual(cost.shown, true, "a recipe shows its cost before anything was sold")
+assertEqual(cost.text.text, Lines(Cost("1g 45s 25c"), NoPrice("Cured Rugged Hide")),
+    "without auction prices the reagents count at their Sell Price, and one with neither is named")
 commodities[RUGGED], commodities[DEVILSAUR] = { { unitPrice = 300 } }, { { unitPrice = 20000 } }
 Fire(frame, "COMMODITY_SEARCH_RESULTS_UPDATED", RUGGED)
 Fire(frame, "COMMODITY_SEARCH_RESULTS_UPDATED", DEVILSAUR)
-assertEqual(cost.shown, true, "a recipe with a priced reagent shows its cost")
-assertEqual(cost.text.text, Lines(Cost("28g 90s"), NoPrice("Cured Rugged Hide, Rune Thread")),
-    "known reagents add up for the whole recipe, and the others are named")
+assertEqual(cost.text.text, Lines(Cost("28g 90s 25c"), NoPrice("Cured Rugged Hide")),
+    "auction prices replace the Sell Prices, for the whole recipe")
 assertEqual(cost.points[1][2], form.Reagents, "the lines sit below the reagents")
 
 -- Prices learned with the window open show at once.
 auctions[LEGGINGS] = { { itemLink = Link(LEGGINGS, "Devilsaur Leggings"), buyoutAmount = 400000 } }
 Fire(frame, "ITEM_SEARCH_RESULTS_UPDATED", { itemID = LEGGINGS })
-assertEqual(cost.text.text, Lines(Cost("28g 90s"), Profit("9g 10s"), NoPrice("Cured Rugged Hide, Rune Thread")),
+assertEqual(cost.text.text, Lines(Cost("28g 90s 25c"), Profit("9g 9s 75c"), NoPrice("Cured Rugged Hide")),
     "the profit is the sale after the auction house's 5%, less the reagents")
 commodities[HIDE] = { { unitPrice = 500000 } }
 Fire(frame, "COMMODITY_SEARCH_RESULTS_UPDATED", HIDE)
-assertEqual(cost.text.text, Lines(Cost("78g 90s"), Loss("40g 90s"), NoPrice("Rune Thread")),
+assertEqual(cost.text.text, Lines(Cost("78g 90s 25c"), Loss("40g 90s 25c")),
     "costing more than it sells for is a loss")
 
 -- Before the reagents and product are priced, there's nothing to show.
@@ -512,7 +513,7 @@ assertEqual(tradeCost.text.template, "GameFontNormal", "Classic's reagent names 
 listed[2] = { link = Link(DEVILSAUR, "Devilsaur Leather"), count = 5, buyout = 100000 }
 PlaceAuctionBid("list", 2, 100000)
 TradeSkillFrame_SetSelection(2)
-assertEqual(tradeCost.text.text, Lines(Cost("16g"), NoPrice("Rune Thread")), "the bought leather prices the recipe")
+assertEqual(tradeCost.text.text, Cost("16g 50c"), "the bought leather prices the recipe, the thread its Sell Price")
 assertEqual(tradeCost.points[1][2], TradeSkillReagent1, "two reagents make one row")
 assertTrue(scrollUpdates > 0, "the details scroll far enough to show the lines")
 

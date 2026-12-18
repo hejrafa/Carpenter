@@ -293,7 +293,8 @@ end
 -- =========================
 -- Below a recipe's reagents: what they cost at the remembered prices and,
 -- when the product has one too, what crafting it earns once the auction house
--- keeps its 5%. Reagents without a price are named, and left out of both.
+-- keeps its 5%. A reagent without an auction price counts at its Sell Price,
+-- the least it's worth; one without either is named, and left out of both.
 local AUCTION_CUT = 0.05
 
 local function Colored(color, text)
@@ -301,8 +302,8 @@ local function Colored(color, text)
     return text
 end
 
--- Each reagent: { keys = { ... }, count = n, name = "..." }. Retail offers a
--- reagent in several qualities; the cheapest one known counts.
+-- Each reagent: { keys = { ... }, count = n, name = "...", sellPrice = n }.
+-- Retail offers a reagent in several qualities; the cheapest one known counts.
 local function GetCraftText(coinSize, reagents, productKey, productCount)
     local prices = GetPrices()
     if not prices or #reagents == 0 then return nil end
@@ -312,6 +313,9 @@ local function GetCraftText(coinSize, reagents, productKey, productCount)
         local price
         for _, key in ipairs(reagent.keys) do
             if prices[key] and (not price or prices[key] < price) then price = prices[key] end
+        end
+        if not price and reagent.sellPrice and reagent.sellPrice > 0 then
+            price = reagent.sellPrice
         end
         if price then
             cost, priced = cost + price * reagent.count, priced + 1
@@ -383,17 +387,20 @@ local function GetSchematicReagents(schematic)
     local reagents = {}
     for _, slot in ipairs(schematic.reagentSlotSchematics or {}) do
         if slot.reagentType == Enum.CraftingReagentType.Basic and slot.required then
-            local keys, name, isItem = {}, nil, false
+            local keys, name, sellPrice, isItem = {}, nil, nil, false
             for _, option in ipairs(slot.reagents or {}) do
                 if option.itemID then
                     isItem = true
                     keys[#keys + 1] = GetKey(option.itemID)
-                    name = name or GetItemInfo(option.itemID)
+                    local optionName, _, _, _, _, _, _, _, _, _, optionSellPrice = GetItemInfo(option.itemID)
+                    name, sellPrice = name or optionName, sellPrice or optionSellPrice
                 end
             end
             -- Currencies have no price at the auction house.
             if isItem then
-                reagents[#reagents + 1] = { keys = keys, count = slot.quantityRequired or 1, name = name }
+                reagents[#reagents + 1] = {
+                    keys = keys, count = slot.quantityRequired or 1, name = name, sellPrice = sellPrice,
+                }
             end
         end
     end
@@ -492,7 +499,10 @@ local function UpdateClassicWindow(window, id)
         local count = window.GetNumReagents(id) or 0
         for index = 1, count do
             local name, needed, link = window.GetReagent(id, index)
-            reagents[#reagents + 1] = { keys = { GetKeyFromLink(link) }, count = needed or 1, name = name }
+            local sellPrice = link and select(11, GetItemInfo(link))
+            reagents[#reagents + 1] = {
+                keys = { GetKeyFromLink(link) }, count = needed or 1, name = name, sellPrice = sellPrice,
+            }
         end
         local link, minMade, maxMade = window.GetProduct(id)
         minMade = minMade or 1
