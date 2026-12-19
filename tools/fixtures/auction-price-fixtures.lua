@@ -103,6 +103,15 @@ local function Coins(text)
 end
 local function Line(text) return "Auction Price: " .. Coins(text) end
 
+shiftDown = false
+IsShiftKeyDown = function() return shiftDown end
+-- Tooltip lines the module rewrites when Shift changes, by global name.
+local function TooltipLine(name)
+    local line = { SetText = function(self, text) self.text = text end }
+    _G[name] = line
+    return line
+end
+
 -- The profession window's lines: coins as tall as their text (13.2 rounds
 -- to 13), colored amounts.
 local function Color(code)
@@ -200,6 +209,8 @@ local function Show(tooltip, data, info)
         added = text
     end
     tooltip.GetProcessingTooltipInfo = function() return info end
+    tooltip.NumLines = function() return #data.lines + 1 end
+    if tooltip.scripts.OnTooltipCleared then tooltip.scripts.OnTooltipCleared(tooltip) end
     itemPostCall(tooltip, data)
     return added
 end
@@ -222,6 +233,41 @@ commodities[SCALE] = { { unitPrice = 1694 }, { unitPrice = 1695 }, { unitPrice =
 Fire(frame, "COMMODITY_SEARCH_RESULTS_UPDATED", SCALE)
 assertEqual(ScaleTip(1), Line("16s 94c"), "the lowest listed price shows")
 assertEqual(ScaleTip(3), Line("50s 82c"), "a stack shows the price of the whole stack, like the Sell Price")
+shiftDown = true
+assertEqual(ScaleTip(3), Line("16s 94c"), "Shift shows one item's price")
+shiftDown = false
+
+-- A chat link's tooltip isn't rebuilt while it shows, so the line is rewritten.
+ItemRefTooltip.name, ItemRefTooltip.shown = "ItemRefTooltip", true
+local linkLine = TooltipLine("ItemRefTooltipTextLeft3")
+local shows = 0
+ItemRefTooltip.Show = function(self) shows = shows + 1; self.shown = true end
+assertEqual(ScaleTip(3, ItemRefTooltip), Line("50s 82c"), "the stack's price shows first")
+Fire(frame, "MODIFIER_STATE_CHANGED", "LCTRL", 1)
+assertEqual(linkLine.text, nil, "other keys leave the line alone")
+shiftDown = true
+Fire(frame, "MODIFIER_STATE_CHANGED", "LSHIFT", 1)
+assertEqual(linkLine.text, Line("16s 94c"), "pressing Shift rewrites it to one item's price")
+assertEqual(shows, 1, "and lays the tooltip out again")
+shiftDown = false
+Fire(frame, "MODIFIER_STATE_CHANGED", "RSHIFT", 0)
+assertEqual(linkLine.text, Line("50s 82c"), "letting go brings back the stack's price")
+ItemRefTooltip.shown = false
+shiftDown = true
+Fire(frame, "MODIFIER_STATE_CHANGED", "LSHIFT", 1)
+assertEqual(linkLine.text, Line("50s 82c"), "a closed tooltip is left alone")
+assertEqual(shows, 2, "and isn't shown again")
+shiftDown, ItemRefTooltip.shown = false, true
+ItemRefTooltip.scripts.OnTooltipCleared(ItemRefTooltip)
+linkLine.text = nil
+shiftDown = true
+Fire(frame, "MODIFIER_STATE_CHANGED", "LSHIFT", 1)
+assertEqual(linkLine.text, nil, "a cleared tooltip's old line is left alone")
+assertEqual(ScaleTip(1, ItemRefTooltip), Line("16s 94c"), "a single item has nothing to switch")
+shiftDown = false
+Fire(frame, "MODIFIER_STATE_CHANGED", "LSHIFT", 0)
+assertEqual(linkLine.text, nil, "so its line is never rewritten")
+ItemRefTooltip.name, ItemRefTooltip.Show = nil, nil
 assertEqual(ScaleTip(1, ItemRefTooltip), Line("16s 94c"), "a clicked chat link shows it too")
 tooltipFontSize = 14
 assertEqual(ScaleTip(1), Line("16s 94c"), "larger tooltip text gets larger coins")
@@ -523,6 +569,10 @@ assertEqual(#GameTooltip.lines, 0, "a bid below the buyout sets no price")
 PlaceAuctionBid("list", 1, 6000)
 GameTooltip:SetBagItem(0, 2)
 assertEqual(GameTooltip.lines[1], Line("1g 20s"), "a buyout sets it, and the bag slot gives the stack's size")
+shiftDown = true
+GameTooltip:SetBagItem(0, 2)
+assertEqual(GameTooltip.lines[1], Line("30s"), "Shift shows one item's price on Classic too")
+shiftDown = false
 
 ItemRefTooltip:SetHyperlink(Link(SCALE, "Blue Dragonscale"))
 assertEqual(ItemRefTooltip.lines[1], Line("20s"), "a clicked chat link shows one item's price")
