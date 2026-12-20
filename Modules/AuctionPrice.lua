@@ -274,53 +274,48 @@ local function GetStackSize(link, sellPrice, bag, slot)
     return info and info.stackCount or 1
 end
 
--- Holding Shift shows one item's price instead of the stack's. A bag item's
--- tooltip is rebuilt while it shows, but a chat link's isn't, so the line is
--- rewritten in place when Shift goes down or up.
-local stackLines = {}
-
-local function GetPriceLineText(price, count)
-    if IsShiftKeyDown() then count = 1 end
-    local text = FormatPrice(price * count, GetCoinSize(GameTooltipText))
-    return string.format(L.AUCTION_PRICE_LINE or "Auction Price: %s", text)
-end
-
+-- Holding Shift shows one item's prices instead of the stack's. Bag, bank and
+-- merchant tooltips are rebuilt while they show (their buttons' UpdateTooltip),
+-- so both lines follow Shift as it goes down and up.
 local function AddPriceLine(tooltip, link, sellPrice, bag, slot)
     local prices = GetPrices()
     local key = prices and GetKeyFromLink(link)
     local price = key and prices[key]
     if not price then return false end
-    local count = GetStackSize(link, sellPrice, bag, slot)
+    local count = IsShiftKeyDown() and 1 or GetStackSize(link, sellPrice, bag, slot)
+    local text = FormatPrice(price * count, GetCoinSize(GameTooltipText))
     -- Added like the Sell Price (GameTooltip_AddHighlightLine), wrapping.
-    tooltip:AddLine(GetPriceLineText(price, count), 1, 1, 1, true)
-    local name = count > 1 and tooltip:GetName()
-    local line = name and _G[name .. "TextLeft" .. tooltip:NumLines()]
-    stackLines[tooltip] = line and { line = line, price = price, count = count } or nil
+    tooltip:AddLine(string.format(L.AUCTION_PRICE_LINE or "Auction Price: %s", text), 1, 1, 1, true)
     return true
 end
 
-local function ForgetStackLine(tooltip)
-    stackLines[tooltip] = nil
+-- The game writes the Sell Price as a line of text (GameTooltip_OnTooltipAddMoney),
+-- so with Shift held that line is written again with one item's price, the
+-- way the game formats it: GameTooltipMoneyFormat's coins are 14 px.
+local SELL_PRICE_COIN_SIZE = 14
+
+local function ShowOneSellPrice(tooltip, index, link, sellPrice)
+    if not (index and link and sellPrice and IsShiftKeyDown()) then return false end
+    local _, _, _, _, _, _, _, _, _, _, vendorPrice = GetItemInfo(link)
+    if not vendorPrice or vendorPrice <= 0 or vendorPrice >= sellPrice then return false end
+    local name = tooltip:GetName()
+    local line = name and _G[name .. "TextLeft" .. index]
+    if not line then return false end
+    line:SetText(string.format("%s: %s", SELL_PRICE, FormatPrice(vendorPrice, SELL_PRICE_COIN_SIZE)))
+    return true
 end
 
-local function OnModifierChanged(key)
-    if key ~= "LSHIFT" and key ~= "RSHIFT" then return end
-    for tooltip, stack in pairs(stackLines) do
-        if tooltip:IsShown() then
-            stack.line:SetText(GetPriceLineText(stack.price, stack.count))
-            -- Lays the tooltip out again around the new text.
-            tooltip:Show()
-        end
-    end
+-- The order the game itself looks in (TooltipUtil.GetDisplayedItem).
+local function GetDataLink(data)
+    if not data then return nil end
+    local guid = ReadableString(data.guid)
+    return ReadableString(guid and C_Item.GetItemLinkByGUID(guid) or data.hyperlink)
 end
 
 local function OnItemTooltip(tooltip, data)
     if tooltip ~= GameTooltip and tooltip ~= ItemRefTooltip then return end
-    if not IsEnabled() or not data then return end
-
-    -- The order the game itself looks in (TooltipUtil.GetDisplayedItem).
-    local guid = ReadableString(data.guid)
-    local link = ReadableString(guid and C_Item.GetItemLinkByGUID(guid) or data.hyperlink)
+    if not IsEnabled() then return end
+    local link = GetDataLink(data)
     if not link then return end
 
     local sellPrice
@@ -333,6 +328,18 @@ local function OnItemTooltip(tooltip, data)
     local info = tooltip.GetProcessingTooltipInfo and tooltip:GetProcessingTooltipInfo()
     local bagArgs = info and info.getterName == "GetBagItem" and info.getterArgs or {}
     AddPriceLine(tooltip, link, sellPrice, bagArgs[1], bagArgs[2])
+end
+
+-- Runs after the game's own rule (TooltipDataRules.SellPrice) has added the
+-- line, which it skips in shopping tooltips. A price range takes three lines.
+local function OnSellPriceLine(tooltip, lineData)
+    if tooltip ~= GameTooltip and tooltip ~= ItemRefTooltip then return end
+    if not IsEnabled() or tooltip.isShopping or not lineData then return end
+    local maxPrice = ReadableNumber(lineData.maxPrice)
+    if maxPrice and maxPrice >= 1 then return end
+    local info = tooltip.GetProcessingTooltipInfo and tooltip:GetProcessingTooltipInfo()
+    ShowOneSellPrice(tooltip, tooltip:NumLines(), GetDataLink(info and info.tooltipData),
+        ReadableNumber(lineData.price))
 end
 
 -- Classic's tooltips don't go through TooltipDataProcessor, even on TBC where
@@ -349,12 +356,13 @@ local CLASSIC_SETTERS = {
 local function HookClassicTooltip(tooltip)
     if not tooltip then return end
 
-    local sellPrice
-    tooltip:HookScript("OnTooltipCleared", function(self)
-        sellPrice = nil
-        ForgetStackLine(self)
+    local sellPrice, sellLine
+    tooltip:HookScript("OnTooltipCleared", function() sellPrice, sellLine = nil, nil end)
+    tooltip:HookScript("OnTooltipAddMoney", function(self, cost, maxCost)
+        sellPrice = cost
+        -- One price is the line just added; a range takes three.
+        sellLine = (not maxCost or maxCost < 1) and self:NumLines() or nil
     end)
-    tooltip:HookScript("OnTooltipAddMoney", function(_, cost) sellPrice = cost end)
 
     for _, setter in ipairs(CLASSIC_SETTERS) do
         Carpenter:SafeHook(tooltip, setter, function(self, bag, slot)
@@ -363,7 +371,8 @@ local function HookClassicTooltip(tooltip)
             local _, link = self:GetItem()
             if not link then return end
             if setter ~= "SetBagItem" then bag, slot = nil, nil end
-            if AddPriceLine(self, link, sellPrice, bag, slot) then
+            local oneSellPrice = ShowOneSellPrice(self, sellLine, link, sellPrice)
+            if AddPriceLine(self, link, sellPrice, bag, slot) or oneSellPrice then
                 self:Show()
             end
         end)
@@ -665,7 +674,6 @@ local EVENTS = client.isMainline and {
 }
 EVENTS.MERCHANT_SHOW = ReadMerchant
 EVENTS.MERCHANT_UPDATE = ReadMerchant
-EVENTS.MODIFIER_STATE_CHANGED = OnModifierChanged
 -- The profession windows load when first opened.
 EVENTS.ADDON_LOADED = InstallProfessions
 
@@ -686,8 +694,7 @@ local function Install()
             OnPosted(itemLocation, buyout)
         end)
         TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, OnItemTooltip)
-        GameTooltip:HookScript("OnTooltipCleared", ForgetStackLine)
-        ItemRefTooltip:HookScript("OnTooltipCleared", ForgetStackLine)
+        TooltipDataProcessor.AddLinePostCall(Enum.TooltipDataLineType.SellPrice, OnSellPriceLine)
     else
         Carpenter:SafeHook("PostAuction", OnClassicPosted)
         Carpenter:SafeHook("PlaceAuctionBid", OnClassicBid)

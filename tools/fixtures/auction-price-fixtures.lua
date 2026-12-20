@@ -102,6 +102,13 @@ local function Coins(text)
         :gsub("c$", "|A:coin-copper" .. size))
 end
 local function Line(text) return "Auction Price: " .. Coins(text) end
+-- The game's own Sell Price line, with its 14 px coins.
+SELL_PRICE = "Sell Price"
+local function SellText(text)
+    local size = ":14:14:2:0|a"
+    return "Sell Price: " .. (text:gsub("g", "|A:coin-gold" .. size):gsub("s", "|A:coin-silver" .. size)
+        :gsub("c$", "|A:coin-copper" .. size))
+end
 
 shiftDown = false
 IsShiftKeyDown = function() return shiftDown end
@@ -157,10 +164,16 @@ local function InstallModern(client)
         PostCommodity = function() postCall = "commodity"; return false end,
         PostItem = function() postCall = "item"; return false end,
     }
-    TooltipDataProcessor = { AddTooltipPostCall = function(kind, callback)
-        assertEqual(kind, Enum.TooltipDataType.Item, "only item tooltips get the line")
-        itemPostCall = callback
-    end }
+    TooltipDataProcessor = {
+        AddTooltipPostCall = function(kind, callback)
+            assertEqual(kind, Enum.TooltipDataType.Item, "only item tooltips get the line")
+            itemPostCall = callback
+        end,
+        AddLinePostCall = function(kind, callback)
+            assertEqual(kind, Enum.TooltipDataLineType.SellPrice, "only the Sell Price line is followed")
+            sellPostCall = callback
+        end,
+    }
     GameTooltip, ItemRefTooltip = H.Frame(), H.Frame()
     H.carpenter({
         Client = client,
@@ -209,8 +222,6 @@ local function Show(tooltip, data, info)
         added = text
     end
     tooltip.GetProcessingTooltipInfo = function() return info end
-    tooltip.NumLines = function() return #data.lines + 1 end
-    if tooltip.scripts.OnTooltipCleared then tooltip.scripts.OnTooltipCleared(tooltip) end
     itemPostCall(tooltip, data)
     return added
 end
@@ -237,37 +248,36 @@ shiftDown = true
 assertEqual(ScaleTip(3), Line("16s 94c"), "Shift shows one item's price")
 shiftDown = false
 
--- A chat link's tooltip isn't rebuilt while it shows, so the line is rewritten.
-ItemRefTooltip.name, ItemRefTooltip.shown = "ItemRefTooltip", true
-local linkLine = TooltipLine("ItemRefTooltipTextLeft3")
-local shows = 0
-ItemRefTooltip.Show = function(self) shows = shows + 1; self.shown = true end
-assertEqual(ScaleTip(3, ItemRefTooltip), Line("50s 82c"), "the stack's price shows first")
-Fire(frame, "MODIFIER_STATE_CHANGED", "LCTRL", 1)
-assertEqual(linkLine.text, nil, "other keys leave the line alone")
+
+-- The game's Sell Price line follows Shift too, rewritten where it was added.
+local sellLine = TooltipLine("GameTooltipTextLeft2")
+local function SellPriceLine(price, extra, tooltip)
+    tooltip = tooltip or GameTooltip
+    sellLine.text = nil
+    tooltip.NumLines = function() return 2 end
+    tooltip.GetProcessingTooltipInfo = function()
+        return { tooltipData = { guid = "Item-" .. Link(SCALE, "Blue Dragonscale") } }
+    end
+    local lineData = SellLine(price)
+    for key, value in pairs(extra or {}) do lineData[key] = value end
+    sellPostCall(tooltip, lineData)
+    return sellLine.text
+end
+GameTooltip.name = "GameTooltip"
+assertEqual(SellPriceLine(1500), nil, "without Shift the game's Sell Price stays")
 shiftDown = true
-Fire(frame, "MODIFIER_STATE_CHANGED", "LSHIFT", 1)
-assertEqual(linkLine.text, Line("16s 94c"), "pressing Shift rewrites it to one item's price")
-assertEqual(shows, 1, "and lays the tooltip out again")
+assertEqual(SellPriceLine(1500), SellText("5s"), "Shift shows one item's Sell Price, as the game writes it")
+assertEqual(SellPriceLine(500), nil, "a single item's is left as it is")
+assertEqual(SellPriceLine(1500, { maxPrice = 3000 }), nil, "a price range is left alone")
+GameTooltip.isShopping = true
+assertEqual(SellPriceLine(1500), nil, "shopping tooltips have no Sell Price line")
+GameTooltip.isShopping = nil
+assertEqual(SellPriceLine(1500, nil, H.Frame({ name = "GameTooltip" })), nil, "other tooltips are left alone")
+CarpenterDB.auctionPriceEnabled = false
+assertEqual(SellPriceLine(1500), nil, "nothing changes while the feature is off")
+CarpenterDB.auctionPriceEnabled = true
 shiftDown = false
-Fire(frame, "MODIFIER_STATE_CHANGED", "RSHIFT", 0)
-assertEqual(linkLine.text, Line("50s 82c"), "letting go brings back the stack's price")
-ItemRefTooltip.shown = false
-shiftDown = true
-Fire(frame, "MODIFIER_STATE_CHANGED", "LSHIFT", 1)
-assertEqual(linkLine.text, Line("50s 82c"), "a closed tooltip is left alone")
-assertEqual(shows, 2, "and isn't shown again")
-shiftDown, ItemRefTooltip.shown = false, true
-ItemRefTooltip.scripts.OnTooltipCleared(ItemRefTooltip)
-linkLine.text = nil
-shiftDown = true
-Fire(frame, "MODIFIER_STATE_CHANGED", "LSHIFT", 1)
-assertEqual(linkLine.text, nil, "a cleared tooltip's old line is left alone")
-assertEqual(ScaleTip(1, ItemRefTooltip), Line("16s 94c"), "a single item has nothing to switch")
-shiftDown = false
-Fire(frame, "MODIFIER_STATE_CHANGED", "LSHIFT", 0)
-assertEqual(linkLine.text, nil, "so its line is never rewritten")
-ItemRefTooltip.name, ItemRefTooltip.Show = nil, nil
+GameTooltip.name = nil
 assertEqual(ScaleTip(1, ItemRefTooltip), Line("16s 94c"), "a clicked chat link shows it too")
 tooltipFontSize = 14
 assertEqual(ScaleTip(1), Line("16s 94c"), "larger tooltip text gets larger coins")
@@ -519,12 +529,20 @@ PlaceAuctionBid = function() end
 
 local function ClassicTooltip()
     local tooltip = H.Frame({ shown = false })
-    local function Fill(self, link, price)
+    -- The game's Sell Price is the first line; the module's own lines follow.
+    local function Fill(self, link, price, maxPrice)
         self.scripts.OnTooltipCleared(self)
-        self.lines, self.link, self.shown = {}, link, true
-        if price then self.scripts.OnTooltipAddMoney(self, price) end
+        self.lines, self.link, self.shown, self.moneyLines = {}, link, true, 0
+        if price then
+            self.moneyLines = maxPrice and 3 or 1
+            self.scripts.OnTooltipAddMoney(self, price, maxPrice)
+        end
     end
-    function tooltip:SetBagItem(bag, slot) local item = bagStacks[bag .. "-" .. slot]; Fill(self, item.link, item.price) end
+    function tooltip:NumLines() return self.moneyLines + #self.lines end
+    function tooltip:SetBagItem(bag, slot)
+        local item = bagStacks[bag .. "-" .. slot]
+        Fill(self, item.link, item.price, item.maxPrice)
+    end
     function tooltip:SetHyperlink(link)
         if self.shown and self.link == link then self.shown = false return end
         Fill(self, link)
@@ -572,7 +590,23 @@ assertEqual(GameTooltip.lines[1], Line("1g 20s"), "a buyout sets it, and the bag
 shiftDown = true
 GameTooltip:SetBagItem(0, 2)
 assertEqual(GameTooltip.lines[1], Line("30s"), "Shift shows one item's price on Classic too")
+
+GameTooltip.name = "GameTooltip"
+local classicSellLine = TooltipLine("GameTooltipTextLeft1")
+GameTooltip:SetBagItem(0, 1)
+assertEqual(classicSellLine.text, SellText("5s"), "and one item's Sell Price, where the game wrote it")
+assertEqual(GameTooltip.lines[1], Line("20s"), "next to one item's Auction Price")
+bagStacks["0-1"].maxPrice = 3000
+classicSellLine.text = nil
+local maximumLine = TooltipLine("GameTooltipTextLeft3")
+GameTooltip:SetBagItem(0, 1)
+assertEqual(classicSellLine.text, nil, "a price range is left alone")
+assertEqual(maximumLine.text, nil, "including its Maximum line")
+bagStacks["0-1"].maxPrice = nil
 shiftDown = false
+GameTooltip:SetBagItem(0, 1)
+assertEqual(classicSellLine.text, nil, "without Shift the game's Sell Price stays")
+GameTooltip.name = nil
 
 ItemRefTooltip:SetHyperlink(Link(SCALE, "Blue Dragonscale"))
 assertEqual(ItemRefTooltip.lines[1], Line("20s"), "a clicked chat link shows one item's price")
