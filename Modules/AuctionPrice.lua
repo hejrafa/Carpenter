@@ -150,11 +150,13 @@ local function OnPosted(itemLocation, price)
     if not IsEnabled() or not price or not itemLocation then return end
     if not C_Item.DoesItemExist(itemLocation) then return end
     local key = GetKeyFromLink(C_Item.GetItemLink(itemLocation))
-    -- With others selling it too, the lowest of them is the price.
-    if key and not lastListing[key] then
-        Remember(key, price)
-        UpdateCraftCosts()
-    end
+    -- The lowest auction is the price, the player's own included: posting
+    -- below the others lowers it, posting above them keeps theirs.
+    local lowest = key and lastListing[key]
+    if not key or (lowest and lowest <= price) then return end
+    lastListing[key] = price
+    Remember(key, price)
+    UpdateCraftCosts()
 end
 
 -- =========================

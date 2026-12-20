@@ -343,6 +343,13 @@ C_AuctionHouse.PostItem({ link = Link(CLOAK, "Cloak of the Whale") }, 1, 1, 100,
 assertEqual(CloakTip("Cloak of the Whale"), nil, "posting without a buyout sets no price")
 C_AuctionHouse.PostItem({ link = Link(CLOAK, "Cloak of the Whale") }, 1, 1, nil, 30000)
 assertEqual(CloakTip("Cloak of the Whale"), Line("3g"), "posting the only one of its kind sets its price")
+-- The list for selling armor holds every suffix; posting under the others
+-- of its own suffix lowers its price.
+C_AuctionHouse.PostItem({ link = Link(CLOAK, "Cloak of the Bear") }, 1, 1, nil, 4000)
+assertEqual(CloakTip("Cloak of the Bear"), Line("40s"), "posting below the lowest lowers the price")
+C_AuctionHouse.PostItem({ link = Link(CLOAK, "Cloak of the Bear") }, 1, 1, nil, 4500)
+assertEqual(CloakTip("Cloak of the Bear"), Line("40s"), "posting another above the player's own keeps the lower")
+assertEqual(CloakTip("Cloak of the Owl"), Line("80s"), "another suffix keeps its price")
 
 -- Forever names another realm on each login; the auction house stays the same.
 realm = ""
