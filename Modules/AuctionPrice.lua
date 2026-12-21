@@ -137,8 +137,9 @@ local function ReadItems(itemKey)
         function(index)
             local auction = C_AuctionHouse.GetItemSearchResultInfo(itemKey, index)
             if not auction then return nil end
-            -- The buyout is for the whole auction, which may be a stack.
-            local price = auction.buyoutAmount and auction.buyoutAmount / math.max(auction.quantity or 1, 1)
+            -- The buyout is one item's, whatever the quantity: the game's sell
+            -- frame takes it as the price per item (AuctionHouseItemSellFrame).
+            local price = auction.buyoutAmount
             if auction.itemLink then
                 return GetKeyFromLink(auction.itemLink), price
             end

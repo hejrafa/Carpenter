@@ -428,10 +428,10 @@ assertEqual(Shown(cost), Lines(Cost("28g 90s"), NoPrice("Cured Rugged Hide, Rune
     "known reagents add up for the whole recipe; a Sell Price is no cost, so the others are named")
 assertEqual(cost.points[1][2], form.Reagents, "the lines sit below the reagents")
 
--- An auction of several items is bought out whole.
-auctions[THREAD] = { { itemLink = Link(THREAD, "Rune Thread"), quantity = 4, buyoutAmount = 16000 } }
+-- A row of several items gives one item's buyout, as the game's list shows it.
+auctions[THREAD] = { { itemLink = Link(THREAD, "Rune Thread"), quantity = 4, buyoutAmount = 4000 } }
 Fire(frame, "ITEM_SEARCH_RESULTS_UPDATED", { itemID = THREAD })
-assertEqual(Shown(cost), Lines(Cost("29g 30s"), NoPrice("Cured Rugged Hide")), "four threads for 1g 60s are 40s each")
+assertEqual(Shown(cost), Lines(Cost("29g 30s"), NoPrice("Cured Rugged Hide")), "four threads listed at 40s are 40s each")
 
 -- As in Auctionator, a merchant's price counts before the auction house's.
 merchant = { { itemID = THREAD, price = 25000, stack = 5, loaded = false } }
