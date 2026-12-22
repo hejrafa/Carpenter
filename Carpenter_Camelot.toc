@@ -64,6 +64,7 @@ Modules\MinimapClutter\MinimapClutterFader.lua
 Modules\MinimapClutter\MinimapClutter.lua
 Modules\EnhanceTooltip.lua
 Modules\AuctionPrice.lua
+Modules\ForeverCraftAmount.lua
 Modules\HideBuffCollapseArrow.lua
 Modules\HideQuestTrackerTitles.lua
 Modules\QuestTrackerSort.lua
