@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.9.10
+
+- New in the Interface settings: Auction Price. Carpenter remembers what items go for whenever you buy or sell at the auction house and shows it in their tooltips, below the Sell Price. There is no scanning: a price is as fresh as your last look at that item. Gear with different suffixes, like "of the Tiger" and "of the Owl", keeps separate prices.
+- With Auction Price on, hold Shift over a stack to see the Auction Price and Sell Price of one item instead of the whole stack.
+- With Auction Price on, the profession window shows what a recipe costs to craft and, when it knows what the item sells for, your profit or loss after the auction house's cut. Reagents a merchant sells count at the merchant's price, and reagents without a price yet are listed by name.
+
 ## 1.9.9
 
 - Chat Cleaner writes PvP rank-ups on WoW Forever as "+ Rank 5: First Sergeant", with the title your faction gives that rank, inside battlegrounds too.
